@@ -471,7 +471,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
             {canAdd && <Action label={t('addProject')} icon="folderAdd"
                run={event => { event.currentTarget.focus(); setCreateParent(section.id); }} />}
             {isDefault && canCreateSession && <Action label={t('newSession')} icon="new"
-              run={() => commands.startSession()} />}
+              run={canStartUngrouped ? startUngrouped : undefined} />}
           </div>
         </div>}
         {expanded && (grouped.get(section.id) ?? []).map(id => projectRow(id, section.id, 0))}

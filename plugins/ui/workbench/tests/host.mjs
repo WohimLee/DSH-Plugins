@@ -1538,7 +1538,7 @@ try {
   await recentsLabel.click();
   assert.equal(await recentsLabel.getAttribute('aria-expanded'), 'false');
   await recents.hover();
-  assert.equal(await openDraft(recents.getByRole('button', { name: 'New session', exact: true }), childDraft), topDraft);
+  assert.equal(await recents.getByRole('button', { name: 'New session', exact: true }).isEnabled(), true);
   await recentsLabel.click();
   assert.equal(await rowMenu.count(), 0);
   await host.stop();
@@ -1906,6 +1906,21 @@ try {
   assert.equal(await tree.locator(`[data-row-key="archived:${childDraft}"]`).count(), 0);
   assert.equal(await tree.locator(`[data-row-key="archived:${ungroupedDraft}"]`).count(), 0);
   console.log('PASS project and ungrouped removal confirms scope, retains directories, and clears queued sessions after restart.');
+  // Recents is a section, not a project: its New session entry must not inherit the active project.
+  await dismissSignIn();
+  await alpha.click();
+  await page.waitForFunction(() => document.querySelector('[data-conversation-content]')?.getAttribute('data-conversation-session') === 'workbench-test-alpha');
+  await recents.hover();
+  const recentsDraft = await openDraft(recents.getByRole('button', { name: 'New session', exact: true }), 'workbench-test-alpha');
+  await editor.fill('Recents session without project');
+  await recordMessage(recentsDraft, 'Recents session without project');
+  const recentsRow = tree.locator(`[data-row-key="session:${recentsDraft}"]`);
+  await recentsRow.waitFor();
+  assert.equal(await recentsRow.locator('..').getAttribute('data-wb-project-children'), 'workbench:ungrouped',
+    'the Recents entry must open an ungrouped session');
+  assert.equal(await children(project).locator(`[data-row-key="session:${recentsDraft}"]`).count(), 0,
+    'the Recents entry must not attach the active project');
+  console.log('PASS Recents new-session entry opens an ungrouped session without inheriting the active project.');
   if (process.env.DSH_TEST_ARTIFACTS) {
     await mkdir(process.env.DSH_TEST_ARTIFACTS, { recursive: true });
     await page.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'workbench.png'), fullPage: true });
