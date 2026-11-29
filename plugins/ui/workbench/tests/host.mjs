@@ -1912,6 +1912,9 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-conversation-content]')?.getAttribute('data-conversation-session') === 'workbench-test-alpha');
   await recents.hover();
   const recentsDraft = await openDraft(recents.getByRole('button', { name: 'New session', exact: true }), 'workbench-test-alpha');
+  const workspaceChip = page.getByRole('button', { name: 'Choose workspace', exact: true });
+  await workspaceChip.getByText('Default', { exact: true }).waitFor();
+  assert.equal((await workspaceChip.innerText()).trim(), 'Default', 'the ungrouped workspace shows its short label');
   await editor.fill('Recents session without project');
   await recordMessage(recentsDraft, 'Recents session without project');
   const recentsRow = tree.locator(`[data-row-key="session:${recentsDraft}"]`);

@@ -80,7 +80,18 @@ export function workspaceCommands(ctx: Context, signal: AbortSignal) {
     async reveal(path: string) { value(await ctx.remote.session.openWorkspacePath({ path, action: 'reveal' }, signal)); },
     startSession: (project?: WorkspaceId) => ctx.uiWorkspace.startSession(project),
     async startUngroupedSession(backingWorkspace: WorkspaceId | undefined, remember: (id: WorkspaceId) => void) {
+      // The ungrouped Workspace is internal; its folder-derived title would expose
+      // the host directory name, so show a short label instead. A title the user
+      // changed elsewhere is left alone.
+      const labelUngrouped = async (workspace: { workspaceId: WorkspaceId; title: string; path: string }) => {
+        const folder = workspace.path.split(/[\\/]/).pop();
+        if (workspace.title === folder && workspace.title !== 'Default') {
+          await ctx.workspaces.rename(workspace.workspaceId, 'Default').catch(() => {});
+        }
+      };
       if (backingWorkspace !== undefined) {
+        const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.workspaceId === backingWorkspace);
+        if (workspace !== undefined) await labelUngrouped(workspace);
         await ctx.uiWorkspace.openWorkspace(backingWorkspace);
         return;
       }
@@ -89,6 +100,7 @@ export function workspaceCommands(ctx: Context, signal: AbortSignal) {
       if (navigation.aborted) return;
       const workspace = await ctx.workspaces.create({ path });
       if (signal.aborted) return;
+      await labelUngrouped(workspace);
       remember(workspace.workspaceId);
       if (!navigation.aborted) await ctx.uiWorkspace.openWorkspace(workspace.workspaceId);
     },

@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.5.41
+
+- Recents 标题行新建的未分组会话使用 Default 作为工作区名称，不再显示内部目录名 workbench-ungrouped。
+
 ## 0.5.40
 
 - Recents 标题行的新建会话改用 Workbench 默认工作目录创建未分组会话，不再继承当前或最近的项目。
