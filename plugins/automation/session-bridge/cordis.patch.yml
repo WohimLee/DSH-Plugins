@@ -1,0 +1,3 @@
+- insert:
+    - id: 'dsh-session-bridge:main'
+      name: 'dsh-session-bridge'

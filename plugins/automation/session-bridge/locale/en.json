@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session bridge",
+    "description": "Adds session_list, session_read, session_send and session_watch to ordinary sessions. Find collaborators, read relevant history, send attributed messages and inspect progress within the user's authorized coordination scope. Working targets receive messages at a later safe step; idle targets wake. Reads and status checks do not wake targets. Acceptance is not a read receipt or task completion. Uses ordinary sessions accessible to this DSH Host; does not take over subagent routing, restore archived sessions or bypass approval policies."
+  }
+}
