@@ -65,6 +65,7 @@ html[data-dsh-workbench] body[data-ds-dark-theme] [data-conversation-content] [d
    and normal composer have separate surfaces. */
 html[data-dsh-workbench] [data-question-key] > section {
   container: wb-question / inline-size;
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2-darkmode-thin);
 }
 html[data-dsh-workbench] [data-question-key] > section > header:has(+ [data-question-scroll]) {
   padding-block-start: 16px;
@@ -89,10 +90,33 @@ html[data-dsh-workbench] [data-question-key] [data-option-row] > button[role="ra
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
-html[data-dsh-workbench] [data-question-key] [data-option-row] > button[role="radio"][aria-checked="true"] > span:first-child {
-  background: var(--dsw-alias-label-primary);
-  border-color: var(--dsw-alias-label-primary);
-  color: var(--dsw-specific-input-major);
+html[data-dsh-workbench] [data-question-key] [data-option-row]:has(> button[role="radio"][aria-checked="true"]) {
+  border-color: transparent;
+}
+/* Checked and hovered rows share the native neutral fill. A check tells them
+   apart without inverting the shortcut or overriding the host focus ring. */
+html[data-dsh-workbench] [data-question-key] [data-option-row] > button[role="radio"]::after {
+  content: '';
+  visibility: hidden;
+  flex: none;
+  inline-size: 6px;
+  block-size: 10px;
+  margin: 2px 2px 0 0;
+  border: solid var(--dsw-alias-label-secondary);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+html[data-dsh-workbench] [data-question-key] [data-option-row] > button[role="radio"][aria-checked="true"]::after {
+  visibility: visible;
+}
+html[data-dsh-workbench] [data-question-key] [data-option-line] > span + span {
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  padding-inline: 0;
+  font-weight: 500;
+}
+html[data-dsh-workbench] [data-question-key] [data-option-description] {
+  color: var(--dsw-alias-label-secondary);
 }
 html[data-dsh-workbench] [data-question-key] [data-option-row] > button > span:has(> [data-option-line]) {
   column-gap: 8px;
@@ -114,6 +138,12 @@ html[data-dsh-workbench] [data-question-key] > section > footer > div:last-child
     border-radius: 999px;
     font-size: 13px;
     line-height: 18px;
+  }
+  > button:last-child:disabled {
+    background: transparent;
+    border: 1px solid var(--dsw-alias-border-l2);
+    color: var(--dsw-alias-label-tertiary);
+    opacity: 1;
   }
 }
 html[data-dsh-workbench] [data-question-key] > section:has(> [data-question-scroll] > :is([role="radiogroup"], [role="group"]) > div > div > textarea):has(> footer > div:last-child > button + button) {

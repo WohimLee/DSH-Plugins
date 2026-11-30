@@ -337,6 +337,8 @@ export const workspaceStyles = `
 }
 .wb-row-menu button:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) { background: var(--dsw-alias-background-hover, #8882); }
 .wb-row-menu button:disabled { opacity: .4; cursor: default; }
+.wb-row-menu button:disabled:has(.wb-row-menu-reason) { opacity: 1; color: var(--dsw-alias-label-secondary); }
+.wb-row-menu-reason { display: block; margin-block-start: 2px; font-size: 12px; }
 .wb-row-menu button[data-danger]:enabled { color: #ee897d; }
 .wb-directory { inline-size: min(440px, 90vw); padding: 14px; }
 .wb-directory::backdrop, .wb-rename-session::backdrop { background: #0006; }

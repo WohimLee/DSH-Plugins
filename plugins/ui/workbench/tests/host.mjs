@@ -497,14 +497,24 @@ try {
   const [parentBounds, copyBounds] = await Promise.all([alphaMenu.boundingBox(), copyMenu.boundingBox()]);
   assert.ok(copyBounds.x > parentBounds.x + parentBounds.width - 10, 'hover opens Copy next to the visible parent');
   if (process.env.DSH_TEST_ARTIFACTS) await page.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'session-copy-submenu.png') });
-  assert.equal(await copyMenu.getByRole('menuitem', { name: 'Copy session link' }).isDisabled(), true);
+  const copyLink = copyMenu.getByRole('menuitem', { name: 'Copy session link', exact: true });
+  const linkReason = 'Session links are not supported here.';
+  assert.equal(await copyLink.isDisabled(), true);
+  assert.equal(await copyLink.getAttribute('aria-description'), linkReason);
+  assert.equal(await copyLink.getByText(linkReason, { exact: true }).isVisible(), true);
+  const clipboardBefore = await page.evaluate(() => navigator.clipboard.readText());
+  const linkBounds = await copyLink.boundingBox();
+  await page.mouse.click(linkBounds.x + linkBounds.width / 2, linkBounds.y + linkBounds.height / 2);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), clipboardBefore);
   await copyMenu.getByRole('menuitem', { name: 'Copy working directory' }).click();
   await page.waitForFunction(async expected => await navigator.clipboard.readText() === expected, join(temp, 'workspace'));
   await alpha.click({ button: 'right' });
   await copyItem.focus();
+  assert.equal(await copyItem.getAttribute('aria-description'), linkReason);
   await copyItem.press('ArrowRight');
   const markdownCopy = copyMenu.getByRole('menuitem', { name: 'Copy as Markdown' });
   assert.equal(await markdownCopy.evaluate(button => document.activeElement === button), true);
+  assert.equal(await copyLink.getByText(linkReason, { exact: true }).isVisible(), true);
   await markdownCopy.press('ArrowLeft');
   await copyMenu.waitFor({ state: 'detached' });
   assert.equal(await copyItem.evaluate(button => document.activeElement === button), true);
@@ -944,6 +954,83 @@ try {
     const { color, backgroundColor, borderTopWidth, fontSize, fontWeight, lineHeight, width, height } = getComputedStyle(element);
     return { color, backgroundColor, borderTopWidth, fontSize, fontWeight, lineHeight, width, height };
   };
+  // The host's CSS may serialize a color-mix as color(srgb ...), not as rgb().
+  const questionPalette = element => {
+    const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const rgba = color => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return Array.from(context.getImageData(0, 0, 1, 1).data);
+    };
+    const appearance = node => {
+      const style = getComputedStyle(node);
+      return { text: rgba(style.color), fill: rgba(style.backgroundColor) };
+    };
+    const backgrounds = node => {
+      const layers = [];
+      for (; node; node = node.parentElement) layers.push(getComputedStyle(node).backgroundColor);
+      context.clearRect(0, 0, 1, 1);
+      for (const layer of layers.reverse()) {
+        context.fillStyle = layer;
+        context.fillRect(0, 0, 1, 1);
+      }
+      return Array.from(context.getImageData(0, 0, 1, 1).data);
+    };
+    if (!element.matches('[data-option-row]')) {
+      const style = getComputedStyle(element);
+      return { ...appearance(element), surface: backgrounds(element), opacity: Number(style.opacity),
+        border: parseFloat(style.borderTopWidth) > 0 && rgba(style.borderTopColor)[3] > 0 };
+    }
+    const option = element.querySelector('[role="radio"]');
+    const [label, recommendation] = option.querySelector('[data-option-line]').children;
+    const style = getComputedStyle(element);
+    const button = getComputedStyle(option);
+    const outline = [style, button].some(value => value.outlineStyle !== 'none' &&
+      parseFloat(value.outlineWidth) > 0 && rgba(value.outlineColor)[3] > 0);
+    const check = getComputedStyle(option, '::after');
+    return {
+      surface: backgrounds(option),
+      selectionMark: check.content !== 'none' && check.visibility === 'visible' &&
+        parseFloat(check.borderRightWidth) > 0 && rgba(check.borderRightColor)[3] > 0,
+      border: [style, button].some(value => ['Top', 'Right', 'Bottom', 'Left'].some(side =>
+        value[`border${side}Style`] !== 'none' && parseFloat(value[`border${side}Width`]) > 0 &&
+        rgba(value[`border${side}Color`])[3] > 0)),
+      ring: outline || [style, button].some(value => value.boxShadow !== 'none'),
+      focusVisible: option.matches(':focus-visible'), label: appearance(label),
+      number: appearance(option.firstElementChild), numberSurface: backgrounds(option.firstElementChild),
+      recommendation: recommendation ? appearance(recommendation) : null,
+    };
+  };
+  const questionContrast = (a, b) => {
+    const luminance = color => color.slice(0, 3).reduce((sum, channel, index) => {
+      const srgb = channel / 255;
+      return sum + [0.2126, 0.7152, 0.0722][index] *
+        (srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4);
+    }, 0);
+    const [y1, y2] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (y1 + 0.05) / (y2 + 0.05);
+  };
+  const questionRow = option => option.locator('xpath=..');
+  const inspectQuestionRow = async option => {
+    const row = questionRow(option);
+    await row.evaluate(async node => {
+      await Promise.all(node.getAnimations({ subtree: true }).filter(animation => animation instanceof CSSTransition)
+        .map(animation => animation.finished.catch(() => {})));
+    });
+    return row.evaluate(questionPalette);
+  };
+  const saveQuestionScreenshot = async name => {
+    if (process.env.DSH_TEST_ARTIFACTS) await questionCard.screenshot({
+      path: join(process.env.DSH_TEST_ARTIFACTS, `${name}.png`),
+    });
+  };
+  const questionThemes = ['light', 'dark'];
+  const setQuestionTheme = async colorScheme => {
+    await page.emulateMedia({ colorScheme });
+    await darkTheme.waitFor({ state: colorScheme === 'dark' ? 'attached' : 'detached' });
+  };
+  const disabledQuestionSubmit = {};
   const questionAnswer = join(temp, 'activity.answer');
   const assertQuestionAnswer = async expected => {
     await question.waitFor({ state: 'hidden' });
@@ -975,6 +1062,13 @@ try {
     Math.abs(wideInput.y + wideInput.height / 2 - (wideSubmit.y + wideSubmit.height / 2)) <= 2,
   'free text and actions are on the same row without overlapping');
   assert.equal(await question.getByRole('radiogroup').count(), 1);
+  await page.mouse.move(100, 100);
+  assert.equal(await questionSubmit.isDisabled(), true, 'an unanswered question cannot submit');
+  for (const colorScheme of questionThemes) {
+    await setQuestionTheme(colorScheme);
+    disabledQuestionSubmit[colorScheme] = await questionSubmit.evaluate(questionPalette);
+    await saveQuestionScreenshot(`question-card-${colorScheme}-unanswered`);
+  }
   const restingMarker = await questionNumber.evaluate(markerStyle);
   assert.deepEqual([restingMarker.fontSize, restingMarker.fontWeight, restingMarker.lineHeight,
     restingMarker.borderTopWidth, restingMarker.width, restingMarker.height], ['12px', '500', '12px', '1px', '20px', '20px']);
@@ -992,6 +1086,17 @@ try {
     await drawer.locator('[data-sidebar-mask]').click({ position: { x: 435, y: 72 } });
     await drawer.and(page.locator(sidebarCollapsed)).waitFor();
   }
+  // The collapsed drawer is already inert before its closing animation stops painting.
+  await page.waitForFunction(() => {
+    const frame = document.querySelector('[data-sidebar-drawer][data-sidebar-collapsed]');
+    const mask = frame?.querySelector(':scope > [data-sidebar-mask]');
+    const side = mask?.nextElementSibling;
+    if (!side || getComputedStyle(side).visibility !== 'hidden' || getComputedStyle(mask).opacity !== '0') return false;
+    const answer = document.querySelector('[data-question-key] [role="radiogroup"] button[role="radio"]');
+    if (!answer) return false;
+    const bounds = answer.getBoundingClientRect();
+    return answer.contains(document.elementFromPoint(bounds.left + 12, bounds.top + bounds.height / 2));
+  });
   assert.equal(await questionCopy.evaluate(node => getComputedStyle(node).flexDirection), 'column');
   const narrowInput = await answerBox.boundingBox();
   const narrowSubmit = await questionSubmit.boundingBox();
@@ -1043,8 +1148,7 @@ try {
   await questionRadio.first().waitFor();
   assert.equal(await questionRadio.first().getAttribute('aria-checked'), 'true');
   const selectedMarker = await questionNumber.evaluate(markerStyle);
-  assert.notEqual(selectedMarker.backgroundColor, restingMarker.backgroundColor);
-  assert.notEqual(selectedMarker.color, restingMarker.color);
+  // Verify the marker after the comparison samples are saved, even against the old package.
   if (process.env.DSH_TEST_ARTIFACTS) {
     await question.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'question-card-selected.png') });
   }
@@ -1058,13 +1162,74 @@ try {
   await questionSubmit.click();
   await assertQuestionAnswer([{ id: 'account', selected: ['Work'] }, { id: 'backup', selected: ['Personal'] }]);
   await recordMessage('question-card-fixture', 'comparison');
-  await questionRadio.nth(2).waitFor();
-  if (process.env.DSH_TEST_ARTIFACTS) {
-    await questionCard.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'question-card-matched-text.png') });
+  const recommended = question.getByRole('radio', { name: '按你截图里的宽度', exact: true });
+  const alternative = question.getByRole('radio', { name: '按窄窗口宽度', exact: true });
+  await recommended.waitFor();
+  await recommended.getByText('Recommended', { exact: true }).waitFor();
+  assert.equal(await recommended.getAttribute('aria-checked'), 'true', 'recommendation is a preselected draft');
+  assert.equal(await alternative.getAttribute('aria-checked'), 'false');
+  assert.equal(await questionSubmit.isEnabled(), true, 'the preselected draft can submit');
+  const visuals = [];
+  for (const colorScheme of questionThemes) {
+    await setQuestionTheme(colorScheme);
+    await page.mouse.move(100, 100);
+    const selected = await inspectQuestionRow(recommended);
+    const resting = await inspectQuestionRow(alternative);
+    const enabledSubmit = await questionSubmit.evaluate(questionPalette);
+    await alternative.hover();
+    const hovered = await inspectQuestionRow(alternative);
+    await saveQuestionScreenshot(`question-card-${colorScheme}-selected-and-hovered`);
+    await page.mouse.move(100, 100);
+    await alternative.press('ArrowUp');
+    const focused = await inspectQuestionRow(recommended);
+    await saveQuestionScreenshot(`question-card-${colorScheme}-keyboard-focus`);
+    await recommended.blur();
+    visuals.push({ colorScheme, resting, selected, hovered, focused,
+      disabledSubmit: disabledQuestionSubmit[colorScheme], enabledSubmit });
   }
-  await questionRadio.first().click();
-  await assertQuestionAnswer([{ id: 'comparison', selected: ['按你截图里的宽度'] }]);
-  console.log('PASS question card sizing and shared action row, narrow wrapping, markers, single choice, multi-select, keyboard navigation and IME.');
+  await saveQuestionScreenshot('question-card-matched-text');
+  await recommended.click();
+  await assertQuestionAnswer([{ id: 'comparison', selected: ['按你截图里的宽度（推荐）'] }]);
+  if (process.env.DSH_TEST_ARTIFACTS) console.log('Question card palette:', JSON.stringify(visuals));
+
+  // Compare rendered relationships, not host palette constants. The light theme's
+  // neutral surface has a slight tint; measure the painted color over the card.
+  const channelSpread = ([red, green, blue]) => Math.max(red, green, blue) - Math.min(red, green, blue);
+  const onBackground = ([red, green, blue, alpha], background) =>
+    [red, green, blue].map((value, i) => (value * alpha + background[i] * (255 - alpha)) / 255);
+  for (const { colorScheme, resting, selected, hovered, focused, disabledSubmit, enabledSubmit } of visuals) {
+    for (const [state, row] of [['selected', selected], ['hovered', hovered]]) {
+      const label = `${colorScheme} ${state}`;
+      const rowContrast = questionContrast(row.surface, resting.surface);
+      assert.ok(channelSpread(row.surface) <= 8 && rowContrast >= 1.05 && rowContrast <= 1.4,
+        `${label}: subtle gray fill differs from the resting row`);
+      assert.equal(row.focusVisible, false, `${label}: pointer/resting sample is not in keyboard focus`);
+      assert.ok(!row.border && !row.ring, `${label}: no highlight stroke while unfocused`);
+      assert.deepEqual(row.number, resting.number, `${label}: the number does not invert or change color`);
+      const numberInk = onBackground(row.number.text, row.numberSurface);
+      const numberContrast = questionContrast(numberInk, row.numberSurface);
+      const labelContrast = questionContrast(onBackground(row.label.text, row.surface), row.surface);
+      assert.ok(channelSpread(numberInk) <= 16 && channelSpread(row.numberSurface) <= 8 &&
+        questionContrast(row.numberSurface, row.surface) <= 1.3 && numberContrast < labelContrast,
+      `${label}: neutral number and subtle background remain lower-emphasis than the option label`);
+    }
+    assert.ok(selected.selectionMark && !resting.selectionMark && !hovered.selectionMark,
+      `${colorScheme}: only the selected row has a check mark`);
+    assert.ok(focused.focusVisible && (focused.ring || focused.border),
+      `${colorScheme}: keyboard navigation retains a visible focus indicator`);
+    const recommendationInk = onBackground(selected.recommendation.text, selected.surface);
+    assert.equal(selected.recommendation.fill[3], 0, `${colorScheme}: recommendation is text, not a filled badge`);
+    assert.ok(channelSpread(recommendationInk) <= 16 && questionContrast(recommendationInk, selected.surface) >= 4.5,
+      `${colorScheme}: recommendation text is neutral with at least 4.5:1 contrast`);
+    assert.equal(disabledSubmit.fill[3], 0, `${colorScheme}: unavailable Submit has no primary fill`);
+    const disabledAlpha = disabledSubmit.text[3] * disabledSubmit.opacity;
+    assert.ok(disabledSubmit.border && questionContrast(
+      onBackground([...disabledSubmit.text.slice(0, 3), disabledAlpha], disabledSubmit.surface), disabledSubmit.surface,
+    ) >= 3, `${colorScheme}: unavailable Submit keeps a visible boundary and legible text`);
+    assert.ok(enabledSubmit.fill[3] > 0, `${colorScheme}: enabled Submit retains its primary fill`);
+  }
+  assert.deepEqual(selectedMarker, restingMarker, 'selection preserves the resting number colors and geometry');
+  console.log('PASS question card sizing, dark and light option and action palettes, narrow wrapping, single choice, multi-select, keyboard navigation and IME.');
   const tabs = page.locator('[data-conversation-tabs]');
   const chatTab = tabs.getByRole('tab', { name: 'Chat', exact: true });
   const trajectoryTab = tabs.getByRole('tab', { name: 'Trajectory' });

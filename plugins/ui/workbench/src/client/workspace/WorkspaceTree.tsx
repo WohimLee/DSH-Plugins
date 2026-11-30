@@ -305,7 +305,8 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
       }) },
       { label: t('share'), icon: 'share', divider: true },
       { label: t('copy'), icon: 'copy', children: [
-        { label: t('copySessionLink'), icon: 'copy',
+        { label: t('copySessionLink'), icon: 'copy', showDisabledReason: true,
+          disabledReason: link ? undefined : t('copySessionLinkUnavailable'),
           run: link ? () => report(() => navigator.clipboard.writeText(link)) : undefined },
         { label: t('copyMarkdown'), icon: 'copy',
           run: commands.canCopyMarkdown(id) ? () => report(() => commands.copyMarkdown(id)) : undefined },

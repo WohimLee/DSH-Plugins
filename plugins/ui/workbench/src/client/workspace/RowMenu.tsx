@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 
 export type MenuEntry = {
   label: string; icon?: Icon; shortcut?: { label: string; aria: string }; divider?: boolean;
-  run?: () => void; children?: readonly MenuEntry[]; danger?: boolean; disabledReason?: string;
+  run?: () => void; children?: readonly MenuEntry[]; danger?: boolean; disabledReason?: string; showDisabledReason?: boolean;
 };
 export interface MenuTarget { x: number; y: number; align?: 'end'; restore: HTMLElement; label: string; entries: readonly MenuEntry[] }
 
@@ -79,15 +79,17 @@ function MenuPanel({ label, entries, anchor, autoFocus, unavailable, onBack, onC
           aria-haspopup={entry.children?.length ? 'menu' : undefined}
           aria-keyshortcuts={entry.shortcut?.aria}
           aria-expanded={entry.children?.length ? submenu?.entry === entry : undefined}
-          aria-description={entry.disabledReason}
-          title={!entry.run && !entry.children?.length ? entry.disabledReason ?? unavailable : undefined}
+          aria-description={entry.disabledReason ?? entry.children?.find(child => child.showDisabledReason)?.disabledReason}
+          title={!entry.run && !entry.children?.length && !entry.showDisabledReason ? entry.disabledReason ?? unavailable : undefined}
           data-danger={entry.danger || undefined}
           onPointerEnter={event => { if (event.pointerType === 'mouse') openChild(entry, event.currentTarget, false); }}
           onClick={event => {
             if (entry.children?.length) openChild(entry, event.currentTarget, true);
             else if (entry.run) { onClose(); entry.run(); }
           }}>
-          {entry.icon && <Glyph icon={entry.icon} />}<span>{entry.label}</span>
+          {entry.icon && <Glyph icon={entry.icon} />}
+          <span>{entry.label}{entry.showDisabledReason && entry.disabledReason &&
+            <small className="wb-row-menu-reason" aria-hidden="true">{entry.disabledReason}</small>}</span>
           {entry.shortcut && <kbd aria-hidden="true">{entry.shortcut.label}</kbd>}
           {entry.children?.length ? <span aria-hidden="true">›</span> : null}
         </button>
