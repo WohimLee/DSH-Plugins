@@ -1526,14 +1526,122 @@ try {
   const guide = page.locator('[data-workbench-guide]:visible');
   const right = page.locator('[data-sidebar-right-open]');
   const summary = page.locator('[data-workbench-summary]');
-  await recordMessage('subagent-fixture', 'running');
-  const summaryButton = page.getByRole('button', { name: 'Toggle pinned summary' });
+  const summaryFrame = page.locator('[data-workbench-summary-frame]');
+  const summaryConversation = summaryFrame.locator('xpath=ancestor::*[@data-conversation-content][1]');
+  const summaryAvailableWidth = () => summaryConversation.evaluate(element => element.clientWidth);
+  const summaryButton = page.getByRole('button', { name: 'Toggle pinned summary', exact: true });
   const summaryComposer = page.locator('[data-conversation-content] [data-composer-card]');
-  const summaryScroll = page.locator('[data-conversation-content] [data-conversation-scroll]');
+  const summaryEditor = summaryComposer.locator('[contenteditable="true"]');
+  const summaryScroll = summaryFrame.locator('[data-conversation-scroll]');
+  const dockedSummary = summary.and(page.locator('[data-summary-mode="docked"]'));
+  const overlaySummary = summary.and(page.locator('[data-summary-mode="overlay"]'));
+  const waitForSummaryLayout = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+  const resizeSummaryWindow = async width => {
+    await page.setViewportSize({ width, height: 1000 });
+    await waitForSummaryLayout();
+  };
+  const assertSummaryClosed = async reason => {
+    await waitForSummaryLayout();
+    assert.equal(await summaryButton.getAttribute('aria-expanded'), 'false', reason);
+    assert.equal(await summary.isVisible(), false, reason);
+  };
+  const summarySession = id => page.locator(`[data-conversation-content][data-conversation-session="${id}"]`);
+  const openSummarySession = async (row, name, id) => {
+    await row.getByRole('button', { name, exact: true }).click();
+    await summarySession(id).waitFor();
+    await summaryButton.waitFor();
+  };
+  const closeRestoredRightRail = async () => {
+    await waitForSummaryLayout();
+    if (await right.isVisible()) {
+      await right.locator('[data-sidebar-right-toggle]:visible').click();
+      await right.waitFor({ state: 'detached' });
+    }
+  };
+  const assertComposerFocus = async reason => {
+    await waitForSummaryLayout();
+    assert.ok(await summaryEditor.evaluate(editor => editor === document.activeElement), reason);
+  };
+  await summaryFrame.waitFor({ state: 'attached' });
+  assert.ok(await summaryAvailableWidth() >= 1020, 'the fixture starts with at least 1020 px of conversation space');
+  await summary.waitFor({ timeout: 5000 }).catch(async cause => {
+    const layout = await summaryFrame.evaluate(frame => {
+      const describe = node => node && ({ tag: node.localName, width: node.getBoundingClientRect().width,
+        phase: node.getAttribute('data-phase'), display: getComputedStyle(node).display });
+      const trigger = document.querySelector('.wb-header-controls button[aria-expanded]');
+      return { frame: describe(frame), parent: describe(frame.parentElement), scroll: describe(frame.firstElementChild),
+        framePhase: describe(frame.closest('[data-phase]')), triggerPhase: describe(trigger?.closest('[data-phase]')),
+        expanded: trigger?.getAttribute('aria-expanded') };
+    });
+    throw new Error(`Summary must be visible by default in a wide conversation without clicking its button; layout=${JSON.stringify(layout)}`, { cause });
+  });
+  await dockedSummary.waitFor();
+  assert.equal(await summaryButton.getAttribute('aria-expanded'), 'true');
+
+  // Calibrate the actual conversation width, not the viewport. At 1019 px the
+  // composer is unobstructed, and crossing to 1020 opens the dock without focus theft.
+  const wideWidth = page.viewportSize().width;
+  await resizeSummaryWindow(1180);
+  await assertSummaryClosed('narrowing an open dock must not create an overlay');
+  const narrowWidth = await summaryAvailableWidth();
+  const exactBreakpointViewport = 1180 + 1020 - narrowWidth;
+  await resizeSummaryWindow(exactBreakpointViewport - 1);
+  assert.equal(await summaryAvailableWidth(), 1019);
+  await assertSummaryClosed('1019 px is still narrow');
+  await summaryEditor.focus();
+  await resizeSummaryWindow(exactBreakpointViewport);
+  await dockedSummary.waitFor();
+  assert.equal(await summaryAvailableWidth(), 1020);
+  await assertComposerFocus('an automatic dock must not take focus from the composer');
+
+  // Save a closed wide preference, then start the fixture in the closed
+  // narrow presentation. Agent data should not open either surface.
+  await resizeSummaryWindow(wideWidth);
+  await summaryButton.click();
+  await assertSummaryClosed('the wide button closes the dock');
   const closedComposer = await summaryComposer.boundingBox();
   const closedScroll = await summaryScroll.boundingBox();
   if (process.env.DSH_TEST_ARTIFACTS) await page.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'summary-closed.png') });
+  await resizeSummaryWindow(1180);
+  await assertSummaryClosed('a closed dock does not become an overlay');
+  const overlayInsertions = await page.evaluateHandle(() => {
+    const matches = node => node instanceof Element &&
+      (node.matches('[data-workbench-summary]') || node.querySelector('[data-workbench-summary]'));
+    let count = 0;
+    const read = records => { count += records.flatMap(record => [...record.addedNodes]).filter(matches).length; };
+    const observer = new MutationObserver(read);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return { stop: () => { read(observer.takeRecords()); observer.disconnect(); return count; } };
+  });
+  try {
+    await recordMessage('subagent-fixture', 'running');
+    // The existing probe watches activity at 100 ms; leave time for its projection
+    // to reach Chromium before checking for a transient popup. The row below must
+    // then actually report Active, so a missing fixture cannot pass this scenario.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await assertSummaryClosed('starting a subagent must not open a closed overlay');
+  } finally {
+    const mounted = await overlayInsertions.evaluate(observer => observer.stop());
+    await overlayInsertions.dispose();
+    assert.equal(mounted, 0, 'subagent startup must not mount a transient Summary');
+  }
+  await resizeSummaryWindow(wideWidth);
+  await assertSummaryClosed('the saved wide preference stays closed after subagent startup');
+  await openSummarySession(alpha, 'Workbench alpha', 'workbench-test-alpha');
+  await assertSummaryClosed('wide close preference is shared with another session');
+  await openSummarySession(beta, 'Workbench beta', 'workbench-test-beta');
+  await assertSummaryClosed('returning to the original session does not reopen the dock');
+  await resizeSummaryWindow(1180);
   await summaryButton.click();
+  await overlaySummary.waitFor();
+  await resizeSummaryWindow(wideWidth);
+  await assertSummaryClosed('widening an open overlay honors the saved closed preference');
+  await resizeSummaryWindow(1180);
+  await assertSummaryClosed('crossing the breakpoint again must not resurrect the overlay');
+  await resizeSummaryWindow(wideWidth);
+  await summaryButton.click();
+  await dockedSummary.waitFor();
   const projectGroup = summary.locator('[data-summary-group="project-folders"]');
   const projectHeading = projectGroup.getByRole('button', { name: 'Project folders · 1', exact: true });
   const summaryGroups = () => summary.locator(':scope > [data-summary-group]').evaluateAll(groups =>
@@ -1627,36 +1735,73 @@ try {
   assert.ok(openedScroll.x + openedScroll.width <= openedPanel.x, 'the wide summary clears the message scrollport');
   assert.equal(await right.count(), 0, 'opening Summary does not open the native tool panel');
   if (process.env.DSH_TEST_ARTIFACTS) await page.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'summary-open-wide.png') });
-  // Closing the native task panel may transfer focus to its toggle, outside Summary.
-  await summary.focus();
-  await page.keyboard.press('Escape');
-  await summary.waitFor({ state: 'detached' });
-  assert.ok(await summaryButton.evaluate(element => element === document.activeElement));
+  // Fold a group before remounting the panel and preserve that explicit choice.
+  await projectHeading.click();
+  await summaryFolder.waitFor({ state: 'hidden' });
+  await summaryButton.click();
+  await assertSummaryClosed('closing the wide Summary leaves the conversation unobstructed');
   assert.ok(Math.abs((await summaryScroll.boundingBox()).width - closedScroll.width) < 1);
-  await page.setViewportSize({ width: 1180, height: 1000 });
-  // Allow the frame's ResizeObserver to publish the new host column width.
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await summaryButton.click();
+  await dockedSummary.waitFor();
+  assert.equal(await projectHeading.getAttribute('aria-expanded'), 'false', 'group fold survives dock close and reopen');
+  await resizeSummaryWindow(1180);
+  await assertSummaryClosed('wide preference on does not open narrow overlay');
   const narrowComposer = await summaryComposer.boundingBox();
   await summaryButton.click();
+  await overlaySummary.waitFor();
+  assert.equal(await projectHeading.getAttribute('aria-expanded'), 'false', 'group fold survives the presentation change');
+  await projectHeading.press('Enter');
   await summaryFolder.waitFor();
-  const narrowPanel = await summary.boundingBox();
+  const narrowPanel = await overlaySummary.boundingBox();
   const narrowOpenedComposer = await summaryComposer.boundingBox();
   assert.ok(Math.abs(narrowOpenedComposer.x - narrowComposer.x) < 1,
     `the narrow summary leaves the composer in place (${narrowComposer.x} → ${narrowOpenedComposer.x})`);
   assert.ok(narrowPanel.x >= 0 && narrowPanel.x + narrowPanel.width <= 1180, 'the narrow summary fits in the window');
   assert.deepEqual(await summaryHeadingFit(), expectedSummaryFit);
   if (process.env.DSH_TEST_ARTIFACTS) await page.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'summary-open-narrow.png') });
-  await page.setViewportSize({ width: 1440, height: 1000 });
+  await summaryButton.click();
+  await assertSummaryClosed('the narrow button toggles the overlay off');
+  await summaryButton.click();
+  await projectHeading.focus();
+  await page.keyboard.press('Escape');
+  await assertSummaryClosed('Escape dismisses the overlay');
+  assert.ok(await summaryButton.evaluate(element => element === document.activeElement), 'Escape restores focus to its trigger');
+  await summaryButton.click();
+  await overlaySummary.waitFor();
+  await summaryEditor.focus();
+  await assertSummaryClosed('moving keyboard focus outside dismisses the overlay');
+  await page.keyboard.press('Escape');
+  await assertComposerFocus('Escape does not reclaim focus from an external control');
+  await summaryButton.click();
+  await overlaySummary.waitFor();
+  await summaryEditor.click();
+  await assertSummaryClosed('clicking the composer outside dismisses the overlay');
+  await assertComposerFocus('the outside click still reaches the composer');
+  await resizeSummaryWindow(wideWidth);
+  await dockedSummary.waitFor();
+  await assertComposerFocus('restoring the saved dock after overlay dismissal does not take focus');
+
   await changesCheckout.click();
+  await right.getByText('Fixture Git diff body', { exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-conversation-content]')?.clientWidth < 1020,
+    undefined, { timeout: 3000 });
+  await assertSummaryClosed('the native right rail hides the dock without opening an overlay');
+  await summaryButton.click();
+  await overlaySummary.waitFor();
   await right.getByText('Fixture Git diff body', { exact: true }).waitFor();
   await right.locator('[data-sidebar-right-toggle]:visible').click();
   await right.waitFor({ state: 'detached' });
+  await dockedSummary.waitFor();
+  assert.equal(await overlaySummary.isVisible(), false, 'restoring width switches to dock, not the temporary overlay');
   assert.equal(await summaryTask.evaluate(row => row.localName), 'button', 'official Scheduled detail is available in the packaged host');
   await summaryTask.press('Enter');
   await right.getByText('Session clock fixture', { exact: true }).first().waitFor();
   await right.getByText('Paused', { exact: true }).waitFor();
+  await waitForSummaryLayout();
+  assert.equal(await overlaySummary.isVisible(), false, 'opening Scheduled detail does not open a Summary overlay');
   await right.locator('[data-sidebar-right-toggle]:visible').click();
   await right.waitFor({ state: 'detached' });
+  await dockedSummary.waitFor();
   const summaryAgent = agentGroup.getByRole('button', { name: /Inspect workbench fixture/ });
   const chevron = agentHeading.locator('svg');
   await agentHeading.waitFor();
@@ -1668,14 +1813,24 @@ try {
   await agentHeading.click();
   await summaryAgent.getByText('Active', { exact: true }).waitFor();
   const agentIcon = await summaryAgent.locator('.wb-agent-icon').evaluate(element => [element.textContent.trim(), getComputedStyle(element).color]);
+  await summaryButton.click();
+  await assertSummaryClosed('the dock is closed before subagent completion');
   await recordMessage('subagent-fixture', 'done');
+  await new Promise(resolve => setTimeout(resolve, 500));
+  await assertSummaryClosed('subagent completion must not reopen a closed dock');
+  await summaryButton.click();
+  await dockedSummary.waitFor();
   await summaryAgent.getByText('Done', { exact: true }).waitFor();
   if (process.env.DSH_TEST_ARTIFACTS) await page.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'summary-subagents-expanded.png') });
   await agentHeading.click();
   await summaryAgent.waitFor({ state: 'hidden' });
   await agentHeading.press('Space');
+  await resizeSummaryWindow(1180);
+  await assertSummaryClosed('a narrow conversation does not open the overlay for a finished subagent');
+  await summaryButton.click();
+  await overlaySummary.waitFor();
   await summaryAgent.click();
-  await summary.waitFor({ state: 'detached' });
+  await assertSummaryClosed('entering the subagent record dismisses the temporary overlay');
   const agents = right.locator('.wb-agent-list');
   assert.equal(await tree.locator('[data-row-key="session:workbench-child-record"]').count(), 0,
     'child records belong in the parent panel and stay out of ordinary session rows');
@@ -1693,13 +1848,17 @@ try {
   if (process.env.DSH_TEST_ARTIFACTS) await right.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'subagents.png') });
   await agentListRow.click();
   await right.locator('.wb-agent-detail').getByRole('heading', { name: 'Inspect workbench fixture' }).waitFor();
-  await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
+  await openSummarySession(alpha, 'Workbench alpha', 'workbench-test-alpha');
   await right.locator('.wb-agent-detail').waitFor({ state: 'hidden' });
-  await summaryButton.click();
+  await closeRestoredRightRail();
+  await resizeSummaryWindow(wideWidth);
+  await dockedSummary.waitFor();
   await summary.getByRole('button', { name: await realpath(join(temp, 'workspace')), exact: true }).waitFor();
   assert.deepEqual(await summaryGroups(), ['project-folders'], 'switching sessions clears the previous task, checkout and agents');
-  await beta.getByRole('button', { name: 'Workbench beta', exact: true }).click();
-  if (!(await summary.isVisible())) await summaryButton.click();
+  await openSummarySession(beta, 'Workbench beta', 'workbench-test-beta');
+  // The native rail preserves the session's selected resource when returning to it.
+  await closeRestoredRightRail();
+  await dockedSummary.waitFor();
   await projectHeading.waitFor();
   await summaryTask.waitFor();
   await summaryChanges.waitFor();
@@ -1710,10 +1869,11 @@ try {
   await configureForge(null);
   await summaryChanges.waitFor({ state: 'detached' });
   await agentHeading.waitFor();
-  assert.equal(await agentHeading.getAttribute('aria-expanded'), 'false');
-  await agentHeading.click();
+  if (await agentHeading.getAttribute('aria-expanded') === 'false') await agentHeading.click();
   await summaryAgent.click();
   await right.locator('.wb-agent-detail').getByRole('heading', { name: 'Inspect workbench fixture' }).waitFor();
+  await waitForSummaryLayout();
+  assert.equal(await overlaySummary.isVisible(), false, 'opening a subagent right-rail tab does not open a Summary overlay');
   await right.getByRole('button', { name: 'Back', exact: true }).click();
   await agentListRow.waitFor();
   await right.getByRole('button', { name: 'New tab', exact: true }).click();
@@ -1743,6 +1903,8 @@ try {
   await right.locator('[data-sidebar-right-mode="push"]:visible').click();
   await right.locator('[data-sidebar-right-toggle]:visible').click();
   await right.waitFor({ state: 'detached' });
+  await dockedSummary.waitFor();
+  console.log('PASS Summary defaults to the dock at 1020 CSS px without taking composer focus; overlay dismissals, breakpoint crossings, and child updates do not change the wide preference.');
   console.log('PASS right-side native tab opens a real workspace file from the guide, expands, restores and collapses; session summary uses real data.');
   const conversation = page.locator('[data-conversation-content]');
   const editor = page.locator('[data-composer-seat] [contenteditable="true"]');
@@ -1768,10 +1930,14 @@ try {
   await child.hover();
   assert.equal(await openDraft(childNewSession, 'workbench-test-beta'), childDraft, 'reopening reuses the unsent draft');
   assert.equal(await editor.innerText(), 'New child session');
+  assert.equal(await summary.isVisible(), false, 'the blank composer has no Summary');
+  await editor.focus();
   await recordMessage(childDraft, 'New child session');
   const createdRow = children(child).locator(`[data-row-key="session:${childDraft}"]`);
   const createdChat = createdRow.getByRole('button', { name: 'New child session', exact: true });
   await createdChat.waitFor();
+  await dockedSummary.waitFor();
+  await assertComposerFocus('the first message starts the conversation without Summary taking focus');
   assert.equal(await ownRows(children(child)).first().getAttribute('data-row-key'), 'session:' + childDraft);
   await createdChat.click({ button: 'right' });
   const rowMenu = page.getByRole('menu', { name: 'Session menu', exact: true });
@@ -2157,8 +2323,17 @@ try {
     await new Promise(accept => setTimeout(accept, 100));
   }
   const locations = JSON.parse(await readFile(locationFile, 'utf8'));
+  await summarySession('workbench-test-beta').waitFor();
+  await dockedSummary.waitFor();
+  await summaryButton.click();
+  await assertSummaryClosed('explicitly close the wide dock before reload');
   // A complete catalog read discovers the fixture that has already released its live writer.
   await page.reload();
+  await openSummarySession(beta, 'Workbench beta', 'workbench-test-beta');
+  await assertSummaryClosed('the saved wide close preference survives reload');
+  await summaryButton.click();
+  await dockedSummary.waitFor();
+  console.log('PASS wide Summary close preference persists across sessions and a reload.');
   const cold = tree.locator('[data-row-key="session:workbench-delete-cold"]');
   const live = tree.locator('[data-row-key="session:workbench-delete-live"]');
   const ungrouped = tree.getByRole('button', { name: 'Ungrouped chats', exact: true });

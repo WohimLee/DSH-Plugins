@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-api-remotes/client';
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client';
@@ -7,6 +8,7 @@ import { changesKind, forgeConnectionSource, localChangesAddress } from './chang
 import type { ScheduledTask, ScheduledTasks } from '../navigation/scheduled-source.js';
 import { Guide } from './Guide.js';
 import { HeaderControls } from './HeaderControls.js';
+import { createSummaryUi, type SummaryUi } from './summary-state.js';
 
 import { AgentRecord, SubagentsTab, agentsKind, type Refresh } from './Subagents.js';
 import type { TreeStore } from '../workspace/store.js';
@@ -16,6 +18,13 @@ const guideKey = '@deepseek-ai/dsh-client-ui-sidebar-right/guide';
 const scheduleTaskKind = 'scheduleTask';
 const scheduleTaskKey = '@deepseek-ai/dsh-client-ui-schedule/task';
 function GuideTitle({ t }: PropsLocale<'workbench'>) { return <span>{t('newTab')}</span>; }
+
+function SummaryFrame({ children, hero, ui }: { children: ReactNode; hero: boolean; ui: SummaryUi }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => !hero && ref.current ? ui.addFrame(ref.current) : undefined, [hero, ui]);
+  // Keep the host's scroll body and composer in the same React tree when the Hero ends.
+  return <div ref={ref} data-workbench-summary-frame>{children}</div>;
+}
 
 // Native ui-schedule exports this page at runtime; Workbench does not depend on loading that plugin.
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
@@ -68,9 +77,10 @@ export function registerRightPanels(ctx: Context, tree: TreeStore, commands: Wor
     getSnapshot: () => ctx.slots.entriesOfSlot(header).some(entry => entry.options.id === 'liveshare-share'),
     subscribe: (listener: () => void) => ctx.slots.subscribe(header, listener),
   };
+  const summaryUi = createSummaryUi(ctx);
   ctx.slots.inject('conversation.hero.frame', () => ctx.slots.register({
     name: 'conversation.hero.frame', id: 'dsh-workbench:summary-layout',
-  }, ({ children, hero }) => hero ? children : <div data-workbench-summary-frame>{children}</div>));
+  }, ({ children, hero }) => <SummaryFrame hero={hero} ui={summaryUi}>{children}</SummaryFrame>));
   ctx.slots.inject(header, () => ctx.slots.register({
     name: header, id: 'dsh-workbench:header', order: -6, locale: 'workbench',
     inject: () => ({
@@ -81,8 +91,8 @@ export function registerRightPanels(ctx: Context, tree: TreeStore, commands: Wor
       openScheduledTask: (sessionId: SessionId, id: ScheduledTask['id']) => {
         if (ctx.sidebarRight.mounted.getSnapshot() === sessionId) ctx.sidebarRight.openTab(scheduleTaskKind, { params: { sessionId, id } });
       },
-      openChat: ctx.uiWorkspace.openSession.bind(ctx.uiWorkspace), reveal: commands.reveal,
-      hooks: { nativeShare, nativeScheduleDetail, tabKinds, tree, scheduledTasks, forgeConnection },
+      openChat: ctx.uiWorkspace.openSession.bind(ctx.uiWorkspace), reveal: commands.reveal, summaryUi,
+      hooks: { nativeShare, nativeScheduleDetail, tabKinds, tree, scheduledTasks, forgeConnection, summary: summaryUi.source },
     }),
   }, HeaderControls));
 }
