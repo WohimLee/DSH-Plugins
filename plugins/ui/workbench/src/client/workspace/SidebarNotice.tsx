@@ -55,7 +55,7 @@ export function SidebarNotice({ notice, close, t, scheduled }: PropsLocale<'work
   }, []);
   return <aside className="wb-sidebar-notice" data-workbench-sidebar-notice data-scheduled-notice={scheduled || undefined} data-fading={notice.fading || undefined}>
     <p role={notice.key === 'deletePending' ? 'status' : 'alert'}>{t(notice.key)}</p>
-    <button type="button" ref={button} aria-label={t('close')} onClick={close}
+    <button type="button" ref={button} aria-label={t('close')} onClick={() => close()}
       onFocus={event => { restore.current = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : undefined; }}>
       <Glyph icon="close" />
     </button>

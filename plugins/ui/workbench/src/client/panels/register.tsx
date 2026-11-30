@@ -5,6 +5,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client';
 import type { HostObservable, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { changesKind, forgeConnectionSource, localChangesAddress } from './changes.js';
+import { CompactChangesTab } from './CompactChanges.js';
+import { compactChangesKind, compactForgeConnectionSource } from './compact-changes.js';
 import type { ScheduledTask, ScheduledTasks } from '../navigation/scheduled-source.js';
 import { Guide } from './Guide.js';
 import { HeaderControls } from './HeaderControls.js';
@@ -38,6 +40,7 @@ function SummaryFrame({ children, hero, ui, notice, close, t }: PropsLocale<'wor
 // Native ui-schedule exports this page at runtime; Workbench does not depend on loading that plugin.
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap { scheduleTask: { sessionId: SessionId; id: ScheduledTask['id'] } }
+  interface SidebarRightResourceParamsMap { 'forge-changes': { readonly path?: string } }
 }
 
 export function registerRightPanels(ctx: Context, tree: TreeStore, commands: WorkspaceCommands, scheduledTasks: HostObservable<ScheduledTasks>, notice: NoticeStore): void {
@@ -53,6 +56,9 @@ export function registerRightPanels(ctx: Context, tree: TreeStore, commands: Wor
   }, props => <SubagentsTab key={props.sessionId} {...props} />));
   ctx.slots.inject('workbench.agent.record', () => ctx.slots.register({ name: 'workbench.agent.record' }, AgentRecord));
   const forgeConnection = forgeConnectionSource(ctx);
+  const compactForge = compactForgeConnectionSource(ctx);
+  ctx.effect(() => registry.register({ id: compactChangesKind, kind: compactChangesKind, keepMounted: true,
+    title: () => ctx.locale.bind('workbench')('compactChangesTitle') }));
   let definitions = registry.entries();
   let kinds = definitions.map(definition => definition.kind);
   const tabKinds: HostObservable<readonly string[]> = {
@@ -63,6 +69,18 @@ export function registerRightPanels(ctx: Context, tree: TreeStore, commands: Wor
     },
     subscribe: listener => registry.subscribe(listener),
   };
+  ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+    name: 'sidebar.right.pane.tab', key: compactChangesKind, locale: 'workbench',
+    inject: () => ({ hooks: { compactForge, nativeTabKinds: tabKinds },
+      openNativeChanges: (sessionId: SessionId, path?: string) => {
+        if (registry.get(changesKind) && ctx.sidebarRight.mounted.getSnapshot() === sessionId)
+          ctx.sidebarRight.openResource(localChangesAddress(sessionId), { kind: changesKind, ...(path ? { params: { path } } : {}) });
+      },
+      openNativeReview: (sessionId: SessionId) => {
+        if (registry.get('forge-panel') && ctx.sidebarRight.mounted.getSnapshot() === sessionId) ctx.sidebarRight.openTab('forge-panel');
+      },
+    }),
+  }, props => <CompactChangesTab key={props.sessionId} {...props} />));
   const guideEntries = { getSnapshot: () => registry.guide(), subscribe: (listener: () => void) => registry.subscribe(listener) };
   ctx.slots.inject('sidebar.right.tab.guide', () => ctx.slots.register({
     name: 'sidebar.right.tab.guide', priority: -100, select: () => true, locale: 'workbench',
@@ -96,7 +114,7 @@ export function registerRightPanels(ctx: Context, tree: TreeStore, commands: Wor
     name: header, id: 'dsh-workbench:header', order: -6, locale: 'workbench',
     inject: () => ({
       openChanges: (id: SessionId) => {
-        if (ctx.sidebarRight.mounted.getSnapshot() === id) ctx.sidebarRight.openResource(localChangesAddress(id), { kind: changesKind });
+        if (ctx.sidebarRight.mounted.getSnapshot() === id) ctx.sidebarRight.openTab(compactChangesKind);
       },
       refresh, openAgent: (id: SessionId) => ctx.sidebarRight.openTab(agentsKind, { params: { workbenchAgentId: id } }),
       openScheduledTask: (sessionId: SessionId, id: ScheduledTask['id']) => {

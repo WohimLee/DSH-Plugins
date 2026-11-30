@@ -196,11 +196,23 @@ export async function apply(ctx, config) {
           options: [{ label: 'North region' }, { label: 'South region' }, { label: 'West region' }] },
         { id: 'reference', question: 'Which exact reference should be preserved?' },
       ];
-      const args = JSON.stringify({ questions: questions.map(({ multiSelect, ...question }) => ({ ...question, multi_select: multiSelect })) });
+      const args = JSON.stringify({ timeout: 120, questions: questions.map(({ multiSelect, ...question }) => ({ ...question, multi_select: multiSelect })) });
+      // request/header is the official projection's timed-schema discriminator:
+      // ask_user_question.parameters.properties must declare timeout. This is
+      // a synthetic model request, not a forged projection or running model.
+      const questionToolSchema = { name, description: 'Synthetic timed question fixture', parameters: {
+        type: 'object', properties: {
+          questions: { type: 'array', items: { type: 'object', properties: {
+            id: { type: 'string' }, question: { type: 'string' }, multi_select: { type: 'boolean' },
+            options: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' } }, required: ['label'] } },
+          }, required: ['id', 'question'] } }, timeout: { type: 'integer' },
+        }, required: ['questions'],
+      } };
       session.append([
         ['turn/start', { turn }],
         userMessage('Start the foreground question fixture'),
         ['step/start', { turn, step: 1 }],
+        ['request/header', { header: { config: { provider: 'fixture', model: 'Fixture model' }, tools: [questionToolSchema] }, reason: 'initial' }],
         ['assistant/message', { turn, step: 1, usage: { inputTokens: 4, outputTokens: 2 }, stream: [], message: {
           id: randomUUID(), role: 'assistant', content: [{ type: 'tool-call', id: callId, name, arguments: args }],
           source: { kind: 'model', provider: 'fixture', model: 'Fixture model' },
@@ -209,7 +221,7 @@ export async function apply(ctx, config) {
       ]);
       // Use the real foreground card and the real returned answer, then log
       // the same tool result the native executor would log. No model runs.
-      const answer = await ctx.userQuestions.ask({ agent, questions });
+      const answer = await ctx.userQuestions.askTimed({ agent, questions }, callId, 120000);
       session.append([
         ['tool/result', { turn, step: 1, message: {
           id: randomUUID(), role: 'tool', toolCallId: callId, content: [{ type: 'text', text: JSON.stringify(answer) }],
@@ -227,8 +239,12 @@ export async function apply(ctx, config) {
     }
     await ctx.sessions.flush(session);
   }
+  let lastActivityEvent;
   const recordActivity = () => {
-    const { id, text } = JSON.parse(readFileSync(config.activity, 'utf8'));
+    const { id, text, eventId } = JSON.parse(readFileSync(config.activity, 'utf8'));
+    // fs polling may notify twice for a truncate/write; each issued event is consumed once.
+    if (eventId && lastActivityEvent === eventId) return;
+    lastActivityEvent = eventId;
     if (id === 'pending-interaction-fixture') {
       const [kind, sessionId] = text.split(':', 2);
       void requestInteraction(kind, sessionId).catch(error => ctx.logger.warn('Pending interaction fixture failed: %s', error));
@@ -329,14 +345,45 @@ return {inject:['slots','sidebarRightTabs'],apply(ctx){
      disposeForge = undefined;
      if (!event.detail) return;
      const paths = event.detail;
+      let revision = 0;
+      const reads = [];
+      const changed = () => { revision++; };
+      window.addEventListener('workbench-probe-forge-update', changed);
+      window.__workbenchProbeForge = { reads, refreshes: [] };
+      const file = (path, patch = {}) => ({ path, previousPath: null, status: 'modified', binary: false,
+        oversized: false, untracked: false, additions: 0, deletions: 0, digest: path + ':stable',
+        hunks: [], layer: 'implementation', ...patch });
+      const diff = () => ({ base: 'origin/workbench-fixture-base', omitted: 2, files: [
+        file('src/long-lines.ts', { additions: 9, deletions: 2, digest: 'long-lines:' + revision,
+          hunks: [{ oldStart: 10, oldLines: 3, newStart: 10, newLines: 10, lines: [
+            ' shared context', '-' + 'old-value '.repeat(90) + 'OLD_LINE_END_MARKER', '-old companion',
+            '+' + 'new-value '.repeat(90) + 'NEW_LINE_END_MARKER',
+            ...Array.from({ length: 8 }, (_, index) => revision && index === 7 ? '+REFRESHED_DIFF_MARKER' : '+new companion ' + index),
+          ] }] }),
+        file('src/second.ts', { previousPath: 'src/previous.ts', status: 'renamed', additions: 3, deletions: 1,
+          hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 3,
+            lines: ['-second old', '+second new', '+second extra one', '+second extra two'] }] }),
+        file('assets/fixture.bin', { binary: true }),
+        file('docs/renamed.md', { previousPath: 'docs/original.md', status: 'renamed' }),
+        file('generated/oversized.txt', { status: 'added', oversized: true, untracked: true }),
+      ] });
      const release = ctx.provide('remote.forgePanel', {
-       follow(sessionId, signal) {
+       async localDiff(sessionId, scope, signal) {
+          reads.push({ sessionId, scope, aborted: signal.aborted, revision });
+          return { ok: true, value: diff() };
+        },
+        async refresh(sessionId, signal) {
+          window.__workbenchProbeForge.refreshes.push({ sessionId, aborted: signal.aborted });
+          return { ok: true, value: undefined };
+        },
+        follow(sessionId, signal) {
          const stopped = Promise.withResolvers();
          signal.addEventListener('abort', stopped.resolve, { once: true });
          return {
            async *[Symbol.asyncIterator]() {
              const root = paths[sessionId];
-             yield root ? { checkout:{state:'ready',checkout:{root}}, local:{files:[{additions:12,deletions:3}]} }
+             yield root ? { checkout:{state:'ready',checkout:{root,branch:'fixture/compact-preview'}},
+                local:{base:'origin/workbench-fixture-base',files:diff().files.map(({path,additions,deletions,binary})=>({path,additions,deletions,binary}))} }
                : { checkout:{state:'none'}, local:null };
              if (!signal.aborted) await stopped.promise;
            },
@@ -345,13 +392,16 @@ return {inject:['slots','sidebarRightTabs'],apply(ctx){
        },
      });
      const unregister = ctx.sidebarRightTabs.register({id:'workbench-probe-forge',kind:'forge-changes',patterns:['dsh-resource://forge-changes/**'],title:()=> 'Fixture Git diff'});
-     disposeForge = () => { unregister(); release(); };
+     const unregisterReview = ctx.sidebarRightTabs.register({id:'workbench-probe-review',kind:'forge-panel',title:()=> 'Fixture native review'});
+      disposeForge = () => { unregisterReview(); unregister(); release();
+        window.removeEventListener('workbench-probe-forge-update', changed); delete window.__workbenchProbeForge; };
    };
    window.addEventListener('workbench-probe-forge',configure);
    return () => { window.removeEventListener('workbench-probe-forge',configure); disposeForge?.(); };
  });
  ctx.slots.inject('sidebar.right.pane.tab',()=>ctx.slots.register({name:'sidebar.right.pane.tab',key:'workbench-probe-forge'},()=>React.createElement('div',null,'Fixture Git diff body')));
-ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:'workbench-probe'},()=>React.createElement('h1',{'data-workbench-probe':''},'Workbench extension probe')));
+ctx.slots.inject('sidebar.right.pane.tab',()=>ctx.slots.register({name:'sidebar.right.pane.tab',key:'workbench-probe-review'},()=>React.createElement('div',null,'Fixture native review body')));
+ ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:'workbench-probe'},()=>React.createElement('h1',{'data-workbench-probe':''},'Workbench extension probe')));
 ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id:'workbench-probe',label:'Workbench probe',order:999},()=>React.createElement('span',null,'◇')));
 // Only the Model Picker panel contract is needed here. Its actual UI is tested by that plugin.
 function ModelsFixture() {
