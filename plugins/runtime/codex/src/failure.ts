@@ -1,6 +1,9 @@
 import { LlmError, ProviderRequestId } from '@deepseek-ai/dsh-llm';
-import type { BuiltinLlmFailureCode } from '@deepseek-ai/dsh-llm';
+import type { BuiltinLlmFailureCode, LlmFailure } from '@deepseek-ai/dsh-llm';
 import { record } from './local.js';
+
+export const MAX_CODEX_COOLDOWN_MS = 10 * 60_000;
+const overloadCodes = new Set(['server_overloaded', 'server_is_overloaded']);
 
 // Only exact protocol codes are admitted. Messages, params and unknown codes may echo user data.
 const codes = new Map<string, readonly [BuiltinLlmFailureCode, string]>([
@@ -24,10 +27,27 @@ const codes = new Map<string, readonly [BuiltinLlmFailureCode, string]>([
   ['content_policy_violation', ['CONTENT_REFUSED', '服务拒绝了请求内容。']],
 ]);
 
-function classify(error: Record<string, unknown>) {
+function providerCode(error: Record<string, unknown>) {
   // An explicit code is more specific than a category (e.g. a quota error on a 429).
   const key = error.code ?? error.type;
-  return typeof key === 'string' ? codes.get(key) : undefined;
+  return typeof key === 'string' ? key : '';
+}
+
+function classify(error: Record<string, unknown>) {
+  return codes.get(providerCode(error));
+}
+
+const desktopCooldowns = new WeakSet<LlmError>();
+export function isDesktopCooldown(error: LlmError): boolean { return desktopCooldowns.has(error); }
+
+function desktopOverload(failure: LlmFailure): LlmError {
+  const delay = failure.providerRetryAfterMs;
+  if (delay === undefined) return LlmError.fromFailure({ ...failure, code: 'CODEX_OVERLOADED' });
+  if (delay > MAX_CODEX_COOLDOWN_MS) return LlmError.fromFailure({ ...failure,
+    message: 'Codex 模型服务暂时过载，服务端要求等待超过 10 分钟，请稍后再试。' });
+  const error = LlmError.fromFailure(failure);
+  desktopCooldowns.add(error);
+  return error;
 }
 
 export type HeaderReader = { get(name: string): string | null };
@@ -62,8 +82,9 @@ export function streamFailure(event: Record<string, unknown>, headers: HeaderRea
       if (name.toLowerCase() === 'retry-after') delay = Math.max(delay, retryAfter(value) ?? 0);
     }
   }
-  return new LlmError(classified ? `${source} ${classified[1]}` : `${source} 服务返回响应失败。`, code,
+  const failure = new LlmError(classified ? `${source} ${classified[1]}` : `${source} 服务返回响应失败。`, code,
     { ...(id && { requestId: id }), ...(delay && { providerRetryAfterMs: delay }) });
+  return source === 'Codex' && overloadCodes.has(providerCode(error)) ? desktopOverload(failure.failure) : failure;
 }
 
 // HTTP error bodies are only read to distinguish structured request/quota failures, never emitted.
@@ -105,10 +126,13 @@ export async function httpFailure(response: {
 }, source: 'Codex' | 'OpenAI API', credentials: readonly string[], signal: AbortSignal): Promise<LlmError> {
   const { status, headers, body } = response;
   let classified: ReturnType<typeof classify>;
-  if ((status === 400 || status === 429) && /^application\/json(?:\s*;|$)/i.test(headers.get('content-type') ?? '')) {
+  let explicitOverload = false;
+  const desktopCapacityStatus = source === 'Codex' && status === 503;
+  if ((status === 400 || status === 429 || desktopCapacityStatus) && /^application\/json(?:\s*;|$)/i.test(headers.get('content-type') ?? '')) {
     const error = await readError(body, signal);
+    explicitOverload = desktopCapacityStatus && overloadCodes.has(providerCode(error));
     const category = typeof error.type === 'string' ? codes.get(error.type) : undefined;
-    classified = status === 429 && category?.[0] === 'QUOTA' ? category : classify(error);
+    classified = desktopCapacityStatus ? undefined : status === 429 && category?.[0] === 'QUOTA' ? category : classify(error);
   } else {
     void body?.cancel().catch(() => {});
   }
@@ -120,6 +144,8 @@ export async function httpFailure(response: {
   const id = requestId(headers, credentials);
   const delay = code === 'RATE_LIMIT' || code === 'SERVER' ? retryAfter(headers.get('retry-after')) : undefined;
   const summary = code === 'AUTH' && source === 'Codex' ? 'Codex 登录失效或无访问权限，请运行 codex login。'
+    : explicitOverload ? 'Codex 模型服务暂时过载。'
     : classified && code === classified[0] ? `${source} ${classified[1]}` : `${source} 请求失败（HTTP ${status}）。`;
-  return new LlmError(summary, code, { status, ...(id && { requestId: id }), ...(delay && { providerRetryAfterMs: delay }) });
+  const failure = new LlmError(summary, code, { status, ...(id && { requestId: id }), ...(delay && { providerRetryAfterMs: delay }) });
+  return explicitOverload ? desktopOverload(failure.failure) : failure;
 }

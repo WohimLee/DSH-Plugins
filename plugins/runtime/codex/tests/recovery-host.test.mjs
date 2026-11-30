@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire, registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
+import { setImmediate } from 'node:timers/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -27,7 +28,7 @@ const [CodexPlugin, { installNetworkRecovery }, { MODEL_CONNECTION_FAILED }, { a
   import(new URL('index.js', plugin)), import(new URL('model-network-recovery.js', plugin)), import(new URL('model-network-failure.js', plugin)),
   import(new URL('api.js', plugin)),
 ]);
-const { CodexAdapter, RESPONSES_URL } = CodexPlugin;
+const { CodexAdapter, RESPONSES_URL, installDesktopCooldownGuard } = CodexPlugin;
 const { Context } = await import(pathToFileURL(host.resolve('@deepseek-ai/cordis')).href);
 const { createUserMessage, LlmRuntime, resolveRetryPolicy } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-llm')).href);
 const [AgentLoop, AgentRegistry, SessionStore, SessionProjectionRegistry, SystemPrompt, Tools, NativeToolExecutor, LlmRetry] =
@@ -43,11 +44,11 @@ const toolRequest = { type: 'response.output_item.done', item: {
 } };
 const completed = { type: 'response.completed' };
 const delta = text => ({ type: 'response.output_text.delta', delta: text });
-const failed = code => ({ type: 'response.failed', response: {
-  error: { code, message: privateEcho },
+const failed = (code, retryAfter) => ({ type: 'response.failed', response: {
+  error: { code, message: privateEcho, ...(retryAfter === undefined ? {} : { headers: { 'Retry-After': retryAfter } }) },
 } });
 
-async function fixture(t, responses, { exhaust = false, cancel = false, networkClock, unload = false, source = 'user', api = false, unlink = false, nextAccount } = {}) {
+async function fixture(t, responses, { exhaust = false, cancel = false, networkClock, unload = false, source = 'user', api = false, unlink = false, nextAccount, onRetry, replaceBeforeReplay = false } = {}) {
   const codexHome = await mkdtemp(join(tmpdir(), 'dsh-codex-recovery-'));
   const ctx = new Context();
   t.after(async () => {
@@ -115,8 +116,25 @@ async function fixture(t, responses, { exhaust = false, cancel = false, networkC
   }
   if (!bundle && !api) {
     ctx.effect(() => () => adapter.dispose());
-    ctx.llm.registerAdapter(['codex'], adapter);
-    if (networkClock) installNetworkRecovery(ctx, provider => provider === 'codex' ? adapter.routeSignal : undefined,
+    const release = ctx.llm.registerAdapter(['codex'], adapter);
+    if (replaceBeforeReplay) {
+      let attempts = 0;
+      ctx.on('agent/request', async (_payload, next) => {
+        if (++attempts === 3) {
+          adapter.dispose();
+          release();
+          // A fresh bundle generation does not share the original module's permit map.
+          const { CodexAdapter: NewAdapter } = await import(new URL('index.js?replacement', plugin));
+          const replacement = new NewAdapter({ codexHome, models: [{ id: model }] }, fetchResponse);
+          ctx.effect(() => () => replacement.dispose());
+          ctx.llm.registerAdapter(['codex'], replacement);
+        }
+        return next();
+      });
+    }
+    const routeSignal = provider => provider === 'codex' ? adapter.routeSignal : undefined;
+    installDesktopCooldownGuard?.(ctx, routeSignal);
+    if (networkClock) installNetworkRecovery(ctx, routeSignal,
       nextAccount ? { ...networkClock, wait: async (ms, signal) => { await writeAccount(nextAccount); await networkClock.wait(ms, signal); } }
         : networkClock);
   }
@@ -140,8 +158,21 @@ async function fixture(t, responses, { exhaust = false, cancel = false, networkC
       });
     });
   }
+  let retryCheck;
+  if (onRetry) {
+    ctx.on('session/event', (session, event) => {
+      if (session !== agent.session || event.type !== 'llm/retry') return;
+      // Let the stock retry middleware arm the timer after persisting the event.
+      retryCheck = Promise.resolve().then(() => onRetry({ event, requests, writeAccount, agent })).catch(error => {
+        agent.cancel({ kind: 'user' });
+        return error;
+      });
+    });
+  }
   agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Run the tool and reply.' }], source: { kind: source } }));
   await agent.whenIdle();
+  const retryCheckError = await retryCheck;
+  if (retryCheckError) throw retryCheckError;
   if (unlink) assert.equal(await removed, 'ok');
   return { agent, provider, requests, executions, events: agent.session.snapshotEvents() };
 }
@@ -219,6 +250,115 @@ test('Codex cancellation during retry backoff prevents another request or tool e
   assertSingleTool(result, 2);
   assertServerRetry(events, { started: false });
   assert.deepEqual(turnEnd(events), { kind: 'aborted', reason: { kind: 'user' } });
+});
+
+for (const [label, overload] of [
+  ['stream', [failed('server_is_overloaded', '309')]],
+  ['HTTP', () => Response.json({ error: { code: 'server_is_overloaded', message: privateEcho } }, {
+    status: 503, headers: { 'Retry-After': '309' },
+  })],
+]) {
+  test(`Codex ${label} overload waits exactly 309 seconds before retrying the same step`, { timeout: 5000 }, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const result = await fixture(t, [[toolRequest, completed], typeof overload === 'function' ? overload() : overload,
+      [delta('recovered'), completed]], { onRetry: async ({ event, requests, agent }) => {
+      assert.equal(event.data.delayMs, 309_000);
+      assert.equal(event.data.maxRetries, 5);
+      t.mock.timers.tick(308_999);
+      await setImmediate();
+      assert.equal(agent.session.snapshotEvents().some(event => event.type === 'llm/retry-started'), false);
+      assert.equal(requests.length, 2);
+      t.mock.timers.tick(1);
+    } });
+    assertSingleTool(result, 3);
+    assertServerRetry(result.events);
+    const scheduled = result.events.find(event => event.type === 'llm/retry');
+    const started = result.events.find(event => event.type === 'llm/retry-started');
+    assert.equal(started.time - scheduled.time, 309_000);
+    assert.deepEqual(result.requests[2].body, result.requests[1].body);
+    assert.deepEqual(turnEnd(result.events), { kind: 'completed' });
+  });
+}
+
+test('Codex long overload wait can be cancelled without dispatch', { timeout: 5000 }, async t => {
+  const result = await fixture(t, [[toolRequest, completed], [failed('server_is_overloaded', '309')]], { cancel: true });
+  assertSingleTool(result, 2);
+  assertServerRetry(result.events, { started: false });
+  assert.deepEqual(turnEnd(result.events), { kind: 'aborted', reason: { kind: 'user' } });
+});
+
+for (const [retryAfter, code] of [[undefined, 'CODEX_OVERLOADED'], ['invalid', 'CODEX_OVERLOADED'], ['601', 'SERVER']]) {
+  test(`Codex explicit overload with Retry-After ${retryAfter} does not resend`, { timeout: 5000 }, async t => {
+    const result = await fixture(t, [[toolRequest, completed], [failed('server_is_overloaded', retryAfter)]], {
+      onRetry: () => assert.fail('non-retryable overload scheduled a retry'),
+    });
+    assertSingleTool(result, 2);
+    assert.equal(result.events.some(event => event.type === 'llm/retry'), false);
+    assert.equal(turnEnd(result.events).error.code, code);
+  });
+}
+
+test('Codex long overload wait never resends with another desktop account', { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const result = await fixture(t, [[toolRequest, completed], [failed('server_is_overloaded', '309')]], {
+    onRetry: async ({ writeAccount }) => { await writeAccount('different-account'); t.mock.timers.tick(309_000); },
+  });
+  assertSingleTool(result, 2);
+  assertServerRetry(result.events);
+  assert.equal(turnEnd(result.events).error.code, 'AUTH');
+});
+
+test('Codex desktop long cooldown ends immediately when the bundle is unloaded', { timeout: 5000 }, async t => {
+  const result = await fixture(t, [[toolRequest, completed], [failed('server_is_overloaded', '309')]], { unload: true });
+  assertSingleTool(result, 2);
+  assertServerRetry(result.events, { started: false });
+  const reason = turnEnd(result.events);
+  assert.equal(reason.kind, 'aborted');
+  assert.equal(reason.reason.kind, 'hook');
+});
+
+test('Codex route replacement during replay preparation cannot send the old request', { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const result = await fixture(t, [[toolRequest, completed], [failed('server_is_overloaded', '309')]], {
+    replaceBeforeReplay: true, onRetry: () => t.mock.timers.tick(309_000),
+  });
+  assertSingleTool(result, 2);
+  assertServerRetry(result.events);
+  const reason = turnEnd(result.events);
+  assert.equal(reason.kind, 'aborted');
+  assert.equal(reason.reason.kind, 'hook');
+});
+
+test('a long generic SERVER delay does not gain the Codex desktop overload policy', { timeout: 5000 }, async t => {
+  const result = await fixture(t, [[toolRequest, completed], [failed('server_error', '309')]], {
+    onRetry: () => assert.fail('generic SERVER entered overload wait'),
+  });
+  assertSingleTool(result, 2);
+  assert.equal(result.events.some(event => event.type === 'llm/retry'), false);
+  assert.equal(turnEnd(result.events).error.providerRetryAfterMs, 309_000);
+});
+
+test('Codex cool-down and ordinary failures share the five retries', { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const result = await fixture(t, [[toolRequest, completed], [failed('server_error')],
+    ...Array.from({ length: 5 }, () => [failed('server_is_overloaded', '600')])], {
+    onRetry: ({ event }) => t.mock.timers.tick(Math.ceil(event.data.delayMs)),
+  });
+  assertSingleTool(result, 7);
+  const scheduled = result.events.filter(event => event.type === 'llm/retry');
+  assert.deepEqual(scheduled.map(event => event.data.retry), [1, 2, 3, 4, 5]);
+  assert.ok(scheduled[0].data.delayMs < 1_000);
+  assert.deepEqual(scheduled.slice(1).map(event => event.data.delayMs), Array(4).fill(600_000));
+  assert.equal(turnEnd(result.events).error.code, 'SERVER');
+});
+
+test('Codex OpenAI API route still delegates long cooldowns to the unchanged policy', { timeout: 5000 }, async t => {
+  const result = await fixture(t, [[toolRequest, completed], [failed('server_is_overloaded', '309')]], {
+    api: true, onRetry: () => assert.fail('API cooldown behaviour changed'),
+  });
+  assertSingleTool(result, 2, 'https://api.openai.com/v1/responses');
+  assert.equal(result.events.some(event => event.type === 'llm/retry'), false);
+  assert.equal(turnEnd(result.events).error.code, 'SERVER');
 });
 
 function connectionFailure(code = 'ENETUNREACH') {

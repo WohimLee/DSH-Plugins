@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
+import type {} from '@deepseek-ai/dsh-agent';
 import Schema from '@deepseek-ai/schemastery';
-import { LlmAdapter, LlmError, attributionHeaders } from '@deepseek-ai/dsh-llm';
+import { LlmAdapter, LlmError, attributionHeaders, resolveRetryPolicy } from '@deepseek-ai/dsh-llm';
 import type { GenerateOptions, LlmResolvedModelInfo, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm';
 import { applyCodexApi } from './api.js';
 import { describeModel } from './catalog.js';
@@ -12,7 +13,7 @@ import { ModelCache } from './model-cache.js';
 import { systemProxy } from './proxy.js';
 import { fetch as proxyFetch, type ProxyAgent } from 'undici';
 import { buildRequest } from './request.js';
-import { httpFailure } from './failure.js';
+import { httpFailure, isDesktopCooldown, MAX_CODEX_COOLDOWN_MS } from './failure.js';
 import { connectionFailure } from './model-network-failure.js';
 import { assertNetworkRoute, bindNetworkFailure, clearNetworkFailure, installNetworkRecovery } from './model-network-recovery.js';
 import { parseStream } from './stream.js';
@@ -33,6 +34,45 @@ export const Config: Schema<PluginConfig> = Schema.object({
   }))]).description('显式模型列表；省略时读取 Codex models_cache.json'),
 });
 export const RESPONSES_URL = 'https://chatgpt.com/backend-api/codex/responses';
+const defaultRetryPolicy = resolveRetryPolicy(undefined, 'codex.retryPolicy');
+// Five attempts with the default base and jitter stay below the original 10s local cap.
+const desktopRetryPolicy = Object.freeze({ ...defaultRetryPolicy, maxDelayMs: MAX_CODEX_COOLDOWN_MS });
+interface CooldownPermit { route: AbortSignal; identity: string; eligible: boolean; release?: () => void }
+const cooldownPermits = new WeakMap<AbortSignal, Map<string, CooldownPermit>>();
+
+/** Keep the native retry budget and timer, but only widen it for proven Desktop overloads. */
+export function installDesktopCooldownGuard(ctx: Context, routeSignal: (provider: string) => AbortSignal | undefined): void {
+  ctx.on('agent/request-error', async ({ agent, provider, failure, signal }, next) => {
+    if (failure.code !== 'SERVER' && failure.code !== 'RATE_LIMIT') return next();
+    const delay = failure.providerRetryAfterMs ?? 0;
+    if (delay <= 0 || delay > MAX_CODEX_COOLDOWN_MS) return next();
+    const route = routeSignal(provider);
+    const permit = cooldownPermits.get(signal)?.get(provider);
+    if (!route && !permit) return next();
+    if (!permit?.eligible) return delay <= defaultRetryPolicy.maxDelayMs ? next() : undefined;
+    if (route !== permit.route || route.aborted || signal.aborted) return;
+    const stop = () => agent.cancel({ kind: 'hook', reason: 'Codex 连接在等待服务恢复期间已卸载。' }, { keepInbox: true });
+    const release = () => {
+      route.removeEventListener('abort', stop);
+      signal.removeEventListener('abort', release);
+      if (permit.release === release) delete permit.release;
+    };
+    permit.release = release;
+    route.addEventListener('abort', stop, { once: true });
+    signal.addEventListener('abort', release, { once: true });
+    let retry = false;
+    try {
+      const action = await next();
+      retry = action?.kind === 'retry';
+      return action;
+    } finally {
+      // Keep guarding until the replay reaches this adapter, including async preparation.
+      if (retry) void agent.whenIdle().then(release, release);
+      else release();
+    }
+  }, { prepend: true });
+}
+
 export class CodexAdapter extends LlmAdapter {
   private readonly home: string;
   private readonly config: PluginConfig;
@@ -72,6 +112,7 @@ export class CodexAdapter extends LlmAdapter {
   get routeSignal(): AbortSignal { return this.lifetime.signal; }
   dispose(): void { this.lifetime.abort(); }
   override providerInfo(provider: string) { return { id: provider, name: this.account ? `Codex · ${this.account.label}` : 'Codex' }; }
+  override providerRetryPolicy() { return desktopRetryPolicy; }
   override async listModels(provider: string): Promise<LlmResolvedModelInfo[]> {
     const credential = await this.credential().catch(() => undefined);
     return credential ? this.modelCatalog(provider, credential.accountId) : [];
@@ -101,6 +142,9 @@ export class CodexAdapter extends LlmAdapter {
   private async *streamResolved(options: GenerateOptions, prepared?: LlmResolvedModelInfo): AsyncGenerator<StreamChunk> {
     const signal = AbortSignal.any([this.lifetime.signal, ...(options.signal ? [options.signal] : [])]);
     let dispatcher: ProxyAgent | undefined;
+    let identity: string | undefined;
+    const permit = options.signal && cooldownPermits.get(options.signal)?.get(options.provider);
+    if (permit) permit.eligible = false;
     try {
       signal.throwIfAborted();
       const model = prepared ?? await this.resolveModel(options.provider, options.model, signal);
@@ -116,8 +160,12 @@ export class CodexAdapter extends LlmAdapter {
       if (this.fetchImpl === fetch) dispatcher = await systemProxy(new URL(RESPONSES_URL).hostname, signal);
       const credential = await this.credential();
       signal.throwIfAborted();
-      const identity = accountIdentity(credential.accountId);
-      assertNetworkRoute(options.signal, options.provider, this.routeSignal, identity);
+      const account = identity = accountIdentity(credential.accountId);
+      if (permit && (permit.route !== this.routeSignal || permit.route.aborted || permit.identity !== account)) {
+        throw new LlmError('Codex 账号在等待服务恢复期间已变更，请确认账号后再试。', 'AUTH');
+      }
+      assertNetworkRoute(options.signal, options.provider, this.routeSignal, account);
+      permit?.release?.();
       const init = { method: 'POST', signal,
         headers: { authorization: `Bearer ${credential.accessToken}`, 'chatgpt-account-id': credential.accountId,
           originator: 'codex_cli_rs', 'content-type': 'application/json', accept: 'text/event-stream', ...attributionHeaders() },
@@ -126,7 +174,7 @@ export class CodexAdapter extends LlmAdapter {
       const response = await (dispatcher ? proxyFetch(RESPONSES_URL, { ...init, dispatcher }) : this.fetchImpl(RESPONSES_URL, init))
         .catch((error: unknown) => {
           const failure = connectionFailure(error);
-          if (failure && !signal.aborted) bindNetworkFailure(options.signal, options.provider, this.routeSignal, identity);
+          if (failure && !signal.aborted) bindNetworkFailure(options.signal, options.provider, this.routeSignal, account);
           throw failure ?? error;
         });
       const privateIds = [credential.accessToken, credential.accountId];
@@ -135,11 +183,20 @@ export class CodexAdapter extends LlmAdapter {
       for await (const chunk of parseStream(response.body, response.headers, 'Codex', privateIds)) {
         if (chunk.type === 'finish' && chunk.reason.kind !== 'error' && chunk.reason.kind !== 'aborted') {
           clearNetworkFailure(options.signal, options.provider);
+          if (options.signal) cooldownPermits.get(options.signal)?.delete(options.provider);
         }
         yield chunk;
       }
     } catch (error) {
       const aborted = signal.aborted;
+      if (!aborted && options.signal && identity && error instanceof LlmError && isDesktopCooldown(error)) {
+        let permits = cooldownPermits.get(options.signal);
+        if (!permits) {
+          permits = new Map();
+          cooldownPermits.set(options.signal, permits);
+        }
+        permits.set(options.provider, { route: this.routeSignal, identity, eligible: true });
+      }
       const failure = error instanceof LlmError ? error.failure : { code: 'TRANSPORT', message: 'Codex 网络请求失败，请检查连接。' };
       yield { type: 'finish', reason: { kind: aborted ? 'aborted' : 'error', failure: aborted ? { code: 'ABORTED', message: 'Codex 请求已取消。' } : failure } };
     } finally {
@@ -177,7 +234,9 @@ export function apply(ctx: Context, config: PluginConfig = {}): void {
   }
 
   register('codex', defaultHome);
-  installNetworkRecovery(ctx, provider => routes.get(provider)?.adapter.routeSignal);
+  const routeSignal = (provider: string) => routes.get(provider)?.adapter.routeSignal;
+  installNetworkRecovery(ctx, routeSignal);
+  installDesktopCooldownGuard(ctx, routeSignal);
   ctx.effect(() => () => {
     live = false;
     for (const route of routes.values()) route.dispose();
