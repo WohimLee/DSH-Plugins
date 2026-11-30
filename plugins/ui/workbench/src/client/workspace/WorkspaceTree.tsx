@@ -1,6 +1,7 @@
 import { Glyph, type Icon } from './Glyph.js';
 import { ActivityList } from './ActivityList.js';
-import { SessionTail } from './SessionTail.js';
+import { pendingLabel, SessionTail, visiblePendingKind } from './SessionTail.js';
+import type { SessionStatus } from '@deepseek-ai/dsh-client-ui-session/client';
 import { ArchivedSection } from './ArchivedSection.js';
 import { ProjectDialog } from './ProjectDialog.js';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -81,21 +82,23 @@ function SessionTitle({ title }: { title: string }) {
   </span>;
 }
 
-function SessionItem({ session, running, selected, depth, pinned, busy, unread, scheduled, dragProps, drop, open, toggle, menu, t, useSessionAccess }: {
+function SessionItem({ session, status, selected, depth, pinned, busy, unread, scheduled, dragProps, drop, open, toggle, menu, t, useSessionAccess }: {
   session: ReturnType<Context['sessions']['list']['getSnapshot']>['byId'][SessionId];
-  running: boolean; selected: boolean; depth: number; pinned: boolean; busy: boolean; unread: boolean; scheduled: boolean;
+  status?: SessionStatus; selected: boolean; depth: number; pinned: boolean; busy: boolean; unread: boolean; scheduled: boolean;
   dragProps: React.HTMLAttributes<HTMLDivElement>; drop?: string;
   open: () => void; toggle: () => void; menu: (event: MouseEvent) => void;
   t: WorkspaceTreeProps['t']; useSessionAccess: WorkspaceTreeProps['useSessionAccess'];
 }) {
   const allowed = useSessionAccess(session.id, pinned ? 'workspace/unpinSession' : 'workspace/pinSession');
-  return <div className="wb-tree-row" data-row-key={'session:' + session.id} data-wb-kind="session"
+  const pending = visiblePendingKind(status, selected);
+  return <div className="wb-tree-row" data-row-key={'session:' + session.id} data-wb-kind="session" data-pending={pending || undefined}
     onContextMenu={menu} data-selected={selected || undefined} data-drop={drop} style={{ '--wb-depth': depth } as CSSProperties} {...dragProps}>
     <button type="button" className="wb-tree-label" aria-current={selected ? 'true' : undefined}
-      aria-label={session.displayTitle} aria-description={unread ? t('unread') : undefined} title={session.displayTitle} onClick={open}>
+      aria-label={session.displayTitle} aria-description={pending ? pendingLabel(pending, t) : unread ? t('unread') : undefined}
+      title={session.displayTitle} onClick={open}>
       <SessionTitle title={session.displayTitle} />
     </button>
-    <SessionTail scheduled={scheduled} running={running} unread={unread} t={t} actions={{
+    <SessionTail scheduled={scheduled} running={status?.running ?? session.running} unread={unread} pending={pending} t={t} actions={{
       menu: <Action label={t('sessionMenu')} icon="more" run={menu} />,
       pin: allowed ? <Action label={t(pinned ? 'unpinChat' : 'pinChat')} icon={pinned ? 'pinSolid' : 'pinOutline'} pinned={pinned} busy={busy} run={toggle} /> : undefined,
     }} />
@@ -325,7 +328,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
     .map(id => sessions.byId[id as SessionId])
     .filter(session => !archived.has(session.id) && (!session.blank || session.title))
     .map(session => <SessionItem key={session.id} session={session} selected={session.id === active && onConversation}
-        running={statuses.get(session.id)?.running ?? session.running} depth={depth} pinned={pins.has(session.id)} busy={pinning !== undefined} unread={tree.unread?.includes(session.id) ?? false}
+        status={statuses.get(session.id)} depth={depth} pinned={pins.has(session.id)} busy={pinning !== undefined} unread={tree.unread?.includes(session.id) ?? false}
         scheduled={scheduledSessions.has(session.id)}
         dragProps={drag.row({ kind: 'session', id: session.id, parent: project })}
         drop={drag.highlight?.id === session.id ? drag.highlight.placement : undefined}
@@ -460,7 +463,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
     for (const id of ids) projectNames.set(id, projects.get(project)?.title ?? t('ungrouped'));
   }
   return <>{activityOpen && <ActivityList sessions={sessions} statuses={statuses} archived={archived} unread={tree.unread ?? []}
-    active={active} projects={projectNames} scheduledSessions={scheduledSessions} open={openChat} preview={commands.replyPreview} t={t} />}
+    active={onConversation ? active : undefined} projects={projectNames} scheduledSessions={scheduledSessions} open={openChat} preview={commands.replyPreview} t={t} />}
     {notice && <SidebarNotice message={t(notice)} closeLabel={t('close')} info={notice === 'deletePending'}
       onClose={() => setNotice(undefined)} />}
     <div hidden={activityOpen} ref={bindScrollerRef} className="wb-tree" aria-label={t('projects')} data-workbench-tree>

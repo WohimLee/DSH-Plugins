@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client';
+import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SessionId, WorkspaceCommands } from './commands.js';
-import { SessionTail } from './SessionTail.js';
+import { pendingLabel, SessionTail, visiblePendingKind } from './SessionTail.js';
 
 type Translator = PropsLocale<'workbench'>['t'];
 type Chat = SessionListState['byId'][SessionId];
 
-function ActivityRow({ chat, project, running, unread, active, scheduled, preview, open, t }: {
-  chat: Chat; project?: string; running: boolean; unread: boolean; active: boolean; scheduled: boolean;
+function ActivityRow({ chat, project, status, unread, active, scheduled, preview, open, t }: {
+  chat: Chat; project?: string; status?: SessionStatus; unread: boolean; active: boolean; scheduled: boolean;
   preview: WorkspaceCommands['replyPreview']; open: (id: SessionId) => void; t: Translator;
 }) {
   const row = useRef<HTMLButtonElement>(null);
+  const running = status?.running ?? chat.running;
+  const pending = visiblePendingKind(status, active);
   const [text, setText] = useState('');
   useEffect(() => {
     const controller = new AbortController();
@@ -26,12 +28,13 @@ function ActivityRow({ chat, project, running, unread, active, scheduled, previe
     if (row.current) observer.observe(row.current);
     return () => { controller.abort(); observer.disconnect(); };
   }, [chat.id, chat.updatedAt, running, preview]);
-  return <button ref={row} className="wb-activity-row" aria-current={active || undefined} onClick={() => open(chat.id)}>
+  return <button ref={row} className="wb-activity-row" aria-current={active || undefined}
+    aria-description={pending ? pendingLabel(pending, t) : undefined} onClick={() => open(chat.id)}>
     <span className="wb-activity-line">
       <span className="wb-activity-heading">
         <span title={chat.displayTitle}>{chat.displayTitle}</span><small title={project}>{project}</small>
       </span>
-      <SessionTail scheduled={scheduled} running={running} unread={unread} t={t} />
+      <SessionTail scheduled={scheduled} running={running} unread={unread} pending={pending} t={t} />
     </span>
     {text && <span className="wb-activity-preview">{text}</span>}
   </button>;
@@ -63,7 +66,7 @@ export function ActivityList({ sessions, statuses, archived, unread, active, pro
     {sections.map(([label, chats]) => <section key={label} className="wb-tree-section">
       <h3>{label}</h3>
       {chats.map(chat => <ActivityRow key={chat.id} chat={chat} project={projects.get(chat.id) ?? t('ungrouped')}
-        running={statuses.get(chat.id)?.running ?? chat.running} unread={unread.includes(chat.id)}
+        status={statuses.get(chat.id)} unread={unread.includes(chat.id)}
         active={chat.id === active} scheduled={scheduledSessions.has(chat.id)} open={open} preview={preview} t={t} />)}
     </section>)}
   </div>;

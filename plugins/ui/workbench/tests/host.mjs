@@ -1191,6 +1191,169 @@ try {
   await scheduledMark(beta).waitFor({ state: 'detached' });
   console.log('PASS running and unread replace the clock without shifting the project or activity row.');
 
+  const pendingSelector = '.wb-status-pending[data-pending-interaction]';
+  const pendingMark = (row, kind) => row.locator(`.wb-session-tail > ${pendingSelector}[data-pending-interaction="${kind}"]`);
+  const nativeInteraction = {
+    question: {
+      label: 'Needs input', card: question, text: 'Choose the fixture account',
+      answer: question.getByRole('radio', { name: 'Work', exact: true }),
+      expected: { answers: [{ id: 'pending-question', selected: ['Work'] }] },
+    },
+    approval: {
+      label: 'Needs approval', card: page.locator('[data-approval-key]'), text: 'Allow the fixture action?',
+      answer: page.getByRole('button', { name: 'Allow once', exact: true }), expected: 'allowed-once',
+    },
+    'plan-review': {
+      label: 'Review plan', card: page.locator('[data-plan-review-key]'), text: 'Workbench fixture plan',
+      answer: page.locator('[data-plan-review-key]').getByRole('button', { name: 'Approve', exact: true }),
+      expected: { answers: [{ id: 'plan-review', selected: ['Approve'] }] },
+    },
+  };
+  async function assertPending(row, kind) {
+    const mark = pendingMark(row, kind);
+    await mark.waitFor({ timeout: 8000 });
+    assert.equal((await mark.innerText()).trim(), nativeInteraction[kind].label);
+    assert.equal(await mark.evaluate(el => el.tabIndex < 0 && !el.matches('a, button, [role="button"]')), true,
+      'pending status is not an independent action or tab stop');
+    assert.equal(await row.locator('.wb-status-running, .wb-status-unread, .wb-status-scheduled').count(), 0,
+      'pending interaction replaces the ordinary row status');
+    return mark;
+  }
+  async function exercisePendingInteraction(row, sessionTitle, kind, { openFromActivity = false } = {}) {
+    const id = (await row.getAttribute('data-row-key')).slice('session:'.length);
+    const rowTitle = row.getByRole('button', { name: sessionTitle, exact: true });
+    const rowMenu = row.getByRole('button', { name: 'Session menu', exact: true });
+    const rowPin = row.getByRole('button', { name: 'Pin Chat', exact: true });
+    const activityRow = activity.locator('.wb-activity-row').filter({ has: page.getByText(sessionTitle, { exact: true }) });
+    const { card, text, answer, expected } = nativeInteraction[kind];
+    assert.notEqual(await rowTitle.getAttribute('aria-current'), 'true', 'fixture must start with another chat open');
+    await row.hover();
+    const baselineActions = await actionBoxes(row);
+    await page.mouse.move(900, 200);
+    await recordMessage('pending-interaction-fixture', `${kind}:${id}`);
+    const mark = await assertPending(row, kind);
+    assert.equal(await rowTitle.getAttribute('aria-description'), nativeInteraction[kind].label);
+    assert.equal(await tree.evaluate(el => el.scrollWidth), await tree.evaluate(el => el.clientWidth),
+      'pending status does not introduce a horizontal scrollbar');
+    await card.waitFor({ state: 'hidden' });
+    const assertActions = async () => {
+      const [menu, pin] = await actionBoxes(row);
+      for (const [actual, expected, label] of [[menu, baselineActions[0], 'menu'], [pin, baselineActions[1], 'pin']]) {
+        assertSameColumn(actual, expected, `${kind} ${label} action`);
+        assert.deepEqual([actual.width, actual.height], [expected.width, expected.height], `${kind} ${label} hitbox`);
+      }
+      const capsule = await mark.boundingBox();
+      assert.equal(await mark.evaluate(el => getComputedStyle(el).opacity), '1');
+      assert.ok(capsule.x + capsule.width <= menu.x && menu.x + menu.width <= pin.x,
+        'the pending label stays visible to the left of the menu and pin without overlapping');
+      const titleBox = await titleBounds(row);
+      assert.ok(titleBox.x + titleBox.width <= capsule.x, 'the title does not cover the pending label');
+    };
+    await row.hover();
+    await assertActions();
+    await saveFolderScreenshot(row, `pending-${kind}-hover`);
+    if (kind === 'approval') {
+      await page.emulateMedia({ colorScheme: 'light' });
+      try {
+        const contrast = await mark.evaluate(el => {
+          const style = getComputedStyle(el);
+          const luminance = color => color.match(/\d+/g).slice(0, 3).map(Number).map(channel => {
+            const value = channel / 255;
+            return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+          }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+          const colors = [style.color, style.backgroundColor].map(luminance).sort((a, b) => b - a);
+          return (colors[0] + 0.05) / (colors[1] + 0.05);
+        });
+        assert.ok(contrast >= 4.5, `light-theme status text contrast is ${contrast.toFixed(2)}:1`);
+        await saveFolderScreenshot(row, 'pending-approval-light');
+      } finally {
+        await page.emulateMedia({ colorScheme: 'dark' });
+      }
+    }
+    await rowPin.click({ trial: true });
+    await rowMenu.click();
+    await page.getByRole('menu', { name: 'Session menu', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.mouse.move(900, 200);
+    await rowTitle.focus();
+    await page.keyboard.press('Tab');
+    assert.ok(await rowMenu.evaluate(el => el === document.activeElement), 'Tab advances from title to menu');
+    await page.keyboard.press('Tab');
+    assert.ok(await rowPin.evaluate(el => el === document.activeElement), 'Tab advances from menu to pin');
+    await assertActions();
+    await rowPin.blur();
+
+    await bell.click();
+    const activityMark = await assertPending(activityRow, kind);
+    assert.equal(await activityRow.getAttribute('aria-description'), nativeInteraction[kind].label);
+    await activityRow.hover();
+    assert.equal(await activityMark.evaluate(el => getComputedStyle(el).opacity), '1');
+    assert.equal(await activityRow.locator('.wb-tree-action, .wb-session-tail button').count(), 0,
+      'activity has no row-end actions');
+    await saveFolderScreenshot(activityRow, `pending-${kind}-activity`);
+    if (openFromActivity) await activityRow.getByText(sessionTitle, { exact: true }).click();
+    else {
+      await bell.click();
+      await rowTitle.click();
+    }
+    await card.getByText(text, { exact: true }).waitFor();
+    await row.locator('.wb-tree-label[aria-current="true"]').waitFor({ state: 'attached' });
+    await row.locator(pendingSelector).waitFor({ state: 'detached' });
+    if (!openFromActivity) await bell.click();
+    await activityRow.and(activity.locator('[aria-current="true"]')).waitFor();
+    await activityRow.locator(pendingSelector).waitFor({ state: 'detached' });
+    await answer.click();
+    await card.waitFor({ state: 'detached' });
+    const reply = join(temp, 'activity.pending-answer');
+    const deadline = Date.now() + 5000;
+    while (!await access(reply).then(() => true, () => false)) {
+      assert.ok(Date.now() < deadline, `Native ${kind} service did not record the answer`);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.deepEqual(JSON.parse(await readFile(reply, 'utf8')), expected);
+    await rm(reply);
+    await bell.click();
+    await tree.waitFor();
+  }
+
+  // A project chat has a native task, unread dot, and a controlled running
+  // state. A pending question must take priority, then restore the running state.
+  await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
+  await recordMessage('schedule-clock-fixture', 'create');
+  await page.mouse.move(900, 200);
+  await scheduledMark(alpha).waitFor();
+  await recordMessage('schedule-clock-fixture', 'target:workbench-test-beta');
+  await scheduledMark(beta).waitFor();
+  await beta.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as unread' }).click();
+  await page.mouse.move(900, 200);
+  await beta.locator('.wb-status-unread').waitFor();
+  await recordMessage('running-fixture', 'running');
+  await spinner.waitFor();
+  await exercisePendingInteraction(beta, 'Workbench beta', 'question');
+  await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
+  await spinner.waitFor();
+  await recordMessage('running-fixture', 'idle');
+  await spinner.waitFor({ state: 'detached' });
+  await recordMessage('schedule-clock-fixture', 'target:workbench-test-alpha');
+  await beta.getByRole('button', { name: 'Workbench beta', exact: true }).click();
+  await scheduledMark(alpha).waitFor();
+  await alpha.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as unread', exact: true }).click();
+  await page.mouse.move(900, 200);
+  await alpha.locator('.wb-status-unread').waitFor();
+  await startSidebarDrag();
+  await page.mouse.move(290, 200, { steps: 5 });
+  await page.mouse.up();
+  await exercisePendingInteraction(alpha, 'Workbench alpha', 'approval', { openFromActivity: true });
+  await beta.getByRole('button', { name: 'Workbench beta', exact: true }).click();
+  await scheduledMark(alpha).waitFor();
+  await startSidebarDrag();
+  await page.mouse.move(348, 200, { steps: 5 });
+  await page.mouse.up();
+  await recordMessage('schedule-clock-fixture', 'delete');
+  await scheduledMark(alpha).waitFor({ state: 'detached' });
+  console.log('PASS background question and approval replace ordinary project and activity status; native answers clear pending and restore running/clock.');
 
   const guide = page.locator('[data-workbench-guide]:visible');
   const right = page.locator('[data-sidebar-right-open]');
@@ -2069,11 +2232,19 @@ try {
   assert.ok((await clip.boundingBox()).width < recentTitleBox.width);
   assert.ok(Math.abs((await recentClock.boundingBox()).x - await titleRight() - clockGap) <= 0.5);
   assert.equal(await tree.evaluate(el => el.scrollWidth), await tree.evaluate(el => el.clientWidth));
+  await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
+  await exercisePendingInteraction(recentsRow, mixedTitle, 'plan-review');
+  await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
+  await recentClock.waitFor();
+  await assertTitleMask(clip, true);
+  assert.equal(await tree.evaluate(el => el.scrollWidth), await tree.evaluate(el => el.clientWidth),
+    'the plan-review cycle retains the narrow Recents layout without a horizontal scrollbar');
   await startSidebarDrag();
   await page.mouse.move(348, 200, { steps: 5 });
   await page.mouse.up();
   await recordMessage('schedule-clock-fixture', 'delete');
   await recentClock.waitFor({ state: 'detached' });
+  console.log('PASS native plan review in narrow Recents and activity, including hover, keyboard and restored clock.');
   console.log('PASS long mixed-language titles fade to the first visible control, with short titles, fixed action hitboxes, keyboard and narrow sidebar intact.');
   if (process.env.DSH_TEST_ARTIFACTS) {
     await mkdir(process.env.DSH_TEST_ARTIFACTS, { recursive: true });

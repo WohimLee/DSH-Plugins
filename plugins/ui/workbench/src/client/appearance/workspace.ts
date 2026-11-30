@@ -61,7 +61,10 @@ export const workspaceStyles = `
   font-weight: 430;
 }
 .wb-tree-row:is([data-wb-kind="session"], [data-external-session]) > .wb-tree-label {
-  padding-inline-start: calc(6px + clamp(0px, var(--wb-depth, 0) * 15px, 75px) + var(--wb-session-child-inset, 16px + 7px));
+  padding-inline-start: var(--wb-session-title-inset);
+}
+.wb-tree-row:is([data-wb-kind="session"], [data-external-session]) {
+  --wb-session-title-inset: calc(6px + clamp(0px, var(--wb-depth, 0) * 15px, 75px) + var(--wb-session-child-inset, 23px));
 }
 [data-wb-flat-recents] { --wb-session-child-inset: 0px; }
 [data-external-branch] > .wb-tree-row .wb-tree-label [aria-hidden] { flex: 0 0 16px; text-align: center; }
@@ -190,9 +193,10 @@ export const workspaceStyles = `
     --wb-title-extra: calc(2 * var(--wb-tail-step));
     &:has(.wb-session-tail > [data-pinned]):has(.wb-session-tail > :is(.wb-status-running, .wb-status-unread)) { --wb-title-extra: 0px; }
     &:has(.wb-session-tail > [data-pinned]):has(.wb-status-scheduled) { --wb-title-extra: var(--wb-tail-step); }
-    &:not(:has(.wb-session-tail > :is([data-pinned], .wb-status-running, .wb-status-unread, .wb-status-scheduled))) {
+    &:not([data-pending], :has(.wb-session-tail > :is([data-pinned], .wb-status-running, .wb-status-unread, .wb-status-scheduled))) {
       --wb-title-extra: calc(2 * var(--wb-tail-step) + var(--wb-session-tail-size) + 6px);
     }
+    &[data-pending] { --wb-title-extra: 0px; }
     & .wb-session-tail > .wb-tree-action:not([data-pinned]) { opacity: 0; pointer-events: none; }
   }
   .wb-tree-row[data-wb-kind="session"]:is(:hover, :has(:focus-visible)) .wb-session-tail {
@@ -209,9 +213,49 @@ export const workspaceStyles = `
   .wb-session-tail[data-actions] > .wb-status-scheduled { grid-column: auxiliary; }
   .wb-session-tail:has(> [aria-pressed="false"]) > .wb-status-unread,
   .wb-session-tail:has(> .wb-status-running) > [aria-pressed="false"] { grid-column: auxiliary; }
-  .wb-tree-row[data-wb-kind="session"]:not(:has(.wb-status-scheduled),
+  .wb-tree-row[data-wb-kind="session"]:not([data-pending], :has(.wb-status-scheduled),
     :has(.wb-status-unread):has([aria-pressed]), :has(.wb-status-running):has([aria-pressed])) {
     --wb-title-extra: calc(2 * var(--wb-tail-step));
+  }
+}
+/* A pending label shares the tail without moving either visible action button. */
+.wb-tree-row[data-wb-kind="session"][data-pending] { --wb-title-extra: 0px; }
+.wb-session-tail[data-pending] {
+  grid-template-columns: [pending] minmax(0, max-content);
+  max-inline-size: 65%;
+}
+.wb-session-tail[data-pending][data-actions] {
+  grid-template-columns: [pending] minmax(0, max-content) [menu] var(--wb-tail-col) [primary] var(--wb-tail-col);
+  /* Reserve the icon and both actions, even where deep indentation leaves little text space. */
+  max-inline-size: max(calc(24px + 2 * var(--wb-tail-step)), calc(100% - var(--wb-session-title-inset) - 32px));
+}
+.wb-status-pending {
+  grid-column: pending;
+  justify-self: end;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  padding-inline: 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-state-warn-tertiary);
+}
+.wb-status-pending > svg { flex: none; }
+.wb-status-pending > span { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wb-tree-row[data-wb-kind="session"] .wb-status-pending { pointer-events: auto; }
+@media (hover: hover) {
+  .wb-tree-row[data-wb-kind="session"]:not(:hover, :has(:focus-visible)) .wb-session-tail[data-pending][data-actions] {
+    grid-template-columns: [pending] minmax(0, max-content) [menu] 0 [primary] 0;
+    column-gap: 0;
+    &:has(> [data-pinned]) { grid-template-columns: [pending] minmax(0, max-content) [menu] 0 [primary] var(--wb-tail-col); }
+    & > .wb-tree-action:not([data-pinned]) { inline-size: 0; overflow: clip; }
   }
 }
 .wb-status-scheduled {

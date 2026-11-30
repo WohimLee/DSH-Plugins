@@ -47,7 +47,7 @@ export async function createProbe(temp, runtimeVersion) {
 import { readFileSync, unwatchFile, watchFile } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-export const inject = ['workspaceController', 'sessionController', 'agents', 'sessions', 'sessionPersistence', 'attachments', 'schedule', 'userQuestions'];
+export const inject = ['workspaceController', 'sessionController', 'agents', 'sessions', 'sessionPersistence', 'attachments', 'schedule', 'userQuestions', 'approval'];
 export async function apply(ctx, config) {
   const { workspace } = await ctx.workspaceController.create({ path: config.path });
   const image = await ctx.attachments.saveImage({
@@ -137,8 +137,44 @@ export async function apply(ctx, config) {
         : { id: scheduledFixture.id, action: 'update', patch: { active: action === 'resume' } });
     }
   }
+  async function requestInteraction(kind, sessionId) {
+    const result = await ctx.sessionController.resolveAgent(sessionId);
+    if ('error' in result) throw new Error('Missing pending-interaction fixture session: ' + sessionId);
+    const { agent } = result;
+    let answer;
+    if (kind === 'approval') {
+      // The native approval service requires an open turn for the audit pair.
+      // No tool is invoked and no model request is made by this fixture.
+      const session = agent.session;
+      const turn = (session.ownEvents().findLast(event => event.type === 'turn/start')?.data.turn ?? 0) + 1;
+      session.append('turn/start', { turn });
+      try {
+        answer = await ctx.approval.request({ agent, toolName: 'fixture_approval', reason: 'Allow the fixture action?' });
+      } finally {
+        session.append('turn/end', { turn, reason: { kind: 'completed' } });
+      }
+    } else {
+      const question = kind === 'plan-review' ? {
+        id: 'plan-review', question: 'Approve the fixture plan?',
+        detail: '# Workbench fixture plan\\n\\nCheck the sidebar, then confirm the result.',
+        options: [{ label: 'Approve' }, { label: 'Keep planning' }],
+        intent: { kind: 'plan-review', approve: 'Approve' },
+      } : {
+        id: 'pending-question', question: 'Choose the fixture account',
+        options: [{ label: 'Personal' }, { label: 'Work' }],
+      };
+      // Plan mode submits this same native review intent to userQuestions.ask.
+      answer = await ctx.userQuestions.ask({ agent, questions: [question] });
+    }
+    await writeFile(config.activity + '.pending-answer', JSON.stringify(answer));
+  }
   const recordActivity = () => {
     const { id, text } = JSON.parse(readFileSync(config.activity, 'utf8'));
+    if (id === 'pending-interaction-fixture') {
+      const [kind, sessionId] = text.split(':', 2);
+      void requestInteraction(kind, sessionId).catch(error => ctx.logger.warn('Pending interaction fixture failed: %s', error));
+      return;
+    }
     if (id === 'schedule-clock-fixture') {
       void updateScheduledFixture(text).catch(error => ctx.logger.warn('Scheduled clock fixture failed: %s', error));
       return;

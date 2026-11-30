@@ -10,6 +10,21 @@ import { AgentIcon, agentCatalog } from '../lib/client/panels/Subagents.js';
 import { forgeConnectionSource, observeLocalChanges } from '../lib/client/panels/changes.js';
 import { scheduleFrequency, summaryScheduledTasks, taskNextRunAt } from '../lib/client/panels/scheduled.js';
 import { messages } from '../lib/client/messages.js';
+import { pendingLabel, visiblePendingKind } from '../lib/client/workspace/SessionTail.js';
+
+test('pending labels use only supported host kinds and are suppressed while open', () => {
+  for (const [kind, en, zh] of [
+    ['question', 'Needs input', '需要用户输入'], ['approval', 'Needs approval', '待审批'], ['plan-review', 'Review plan', '计划待审'],
+  ]) {
+    const status = { running: true, pendingInteraction: { kind } };
+    assert.equal(visiblePendingKind(status, false), kind);
+    assert.equal(visiblePendingKind(status, true), undefined);
+    assert.equal(pendingLabel(kind, key => messages.en[key]), en);
+    assert.equal(pendingLabel(kind, key => messages.zh[key]), zh);
+  }
+  assert.equal(visiblePendingKind({ pendingInteraction: { kind: 'other' } }, false), undefined);
+  assert.equal(visiblePendingKind(undefined, false), undefined);
+});
 
 test('navigation source follows panel registration, stable order, locale changes and removal', async () => {
   const core = new SlotCore();
