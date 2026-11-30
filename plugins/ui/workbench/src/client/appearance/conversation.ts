@@ -53,6 +53,73 @@ html[data-dsh-workbench] body[data-ds-dark-theme] [data-conversation-content] [d
   margin-block-start: 0.85em;
 }
 
+/* Only the Workbench view of a settled question batch uses this treatment. */
+[data-wb-question-reply] {
+  min-inline-size: 0;
+  text-align: start;
+  font-family: var(--wb-conversation-font, system-ui, sans-serif);
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+}
+[data-wb-question-reply] > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  min-block-size: 24px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 4px;
+}
+[data-wb-question-reply] > summary::-webkit-details-marker { display: none; }
+[data-wb-question-reply] > summary > svg { flex: none; }
+[data-wb-question-reply][open] .wb-question-reply-chevron { transform: rotate(90deg); }
+[data-wb-question-reply] > summary:hover { color: var(--dsw-alias-label-primary); }
+[data-wb-question-reply] :is(summary, button):focus-visible {
+  outline: 2px solid var(--dsw-alias-label-primary);
+  outline-offset: 2px;
+}
+.wb-question-reply-body {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wb-question-reply-body > div + div { margin-block-start: 12px; }
+[data-wb-question-answer] { color: var(--dsw-alias-label-primary); }
+dd[data-wb-question-answer] { margin: 4px 0 0; }
+.wb-question-reply-copy-field {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.wb-question-reply-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-start: 4px;
+  font-size: 12px;
+}
+.wb-question-reply-actions > button {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.wb-question-reply-actions > button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+
 /* The native draft, placeholder and mirror inherit typography from the card. */
 @media (pointer: fine) {
   html[data-dsh-workbench] [data-composer-card] {

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { createProbe } from './helpers/probe.mjs';
 import { checkWindowDrag } from './helpers/window-drag.mjs';
+import { assertNativeQuestionReply, checkQuestionReplies } from './helpers/question-reply.mjs';
 
 const directory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(directory, '../../..');
@@ -92,8 +93,9 @@ async function saveFolderScreenshot(locator, name) {
 try {
   const runtimeVersion = (await command(['--version'])).trim();
   const artifactDir = process.env.DSH_TEST_ARTIFACT_DIR;
-  if (!artifactDir) await run('pnpm', ['pack', '--pack-destination', temp], directory);
-  const artifact = resolve(artifactDir ?? temp, `${pkg.name}-${pkg.version}.tgz`);
+  const artifactPath = process.env.DSH_TEST_ARTIFACT;
+  if (!artifactPath && !artifactDir) await run('pnpm', ['pack', '--pack-destination', temp], directory);
+  const artifact = artifactPath ? resolve(artifactPath) : resolve(artifactDir ?? temp, `${pkg.name}-${pkg.version}.tgz`);
   const files = await run('tar', ['-tzf', artifact]);
   for (const file of ['lib/index.js', 'lib/client.js', 'lib/client/index.d.ts', 'cordis.patch.yml', 'README.md']) assert.ok(files.includes(`package/${file}`), `${file} missing`);
   assert.doesNotMatch(files, /node_modules\/|auth\.json/);
@@ -1259,6 +1261,7 @@ try {
     });
   }
   console.log('PASS Session title above the divider, native view tabs with underline, and keyboard switching.');
+  await checkQuestionReplies({ page, recordMessage, setTheme: setQuestionTheme, saveScreenshot: saveFolderScreenshot });
   await beta.getByRole('button', { name: 'Workbench beta', exact: true }).click();
   await beta.locator('[aria-current="true"]').waitFor();
   console.log('PASS switching to native session beta.');
@@ -2129,6 +2132,10 @@ try {
   assert.equal(await page.locator('[data-workbench-rail]').count(), 0);
   assert.equal(await page.locator('style[data-dsh-workbench-style]').count(), 0);
   await page.waitForFunction(() => [...document.querySelectorAll('[role="switch"]')].some(button => /^Enable (DSH Workbench|dsh-workbench)$/.test(button.getAttribute('aria-label') ?? '') && button.getAttribute('aria-checked') === 'false' && !button.disabled));
+  const nativeWorkspaceList = page.locator('[data-slot="sidebar.workspaces"]');
+  await nativeWorkspaceList.locator('[data-row-key="session:workbench-test-alpha"]').click();
+  await assertNativeQuestionReply(page);
+  await page.locator('[data-sidebar-scrollport] > nav').getByRole('button', { name: 'Plugins', exact: true }).click();
   await enabled.click();
   await page.waitForFunction(() => [...document.querySelectorAll('[role="switch"]')].some(button => /^Enable (DSH Workbench|dsh-workbench)$/.test(button.getAttribute('aria-label') ?? '') && button.getAttribute('aria-checked') === 'true' && !button.disabled));
   await page.locator('html[data-dsh-workbench="true"]').waitFor();
@@ -2142,7 +2149,7 @@ try {
     await page.locator('[data-sidebar-opener]:visible, [data-sidebar-toggle]:visible').first().click();
   }
   await beta.click();
-  console.log('PASS native plugin-manager UI hot disable/re-enable removes and restores workbench without duplicate rails, preserving external panels.');
+  console.log('PASS native plugin-manager UI hot disable/re-enable restores the native question reply and reinstates Workbench without duplicate rails, preserving external panels.');
   await recordMessage('session-deletion-fixture', '');
   const locationFile = join(temp, 'deletion-locations.json');
   for (let attempt = 0; attempt < 200; attempt++) {
@@ -2435,6 +2442,8 @@ try {
   await userImage.waitFor();
   assert.equal(await userImage.getAttribute('data-variant'), 'single');
   assert.ok((await userImage.boundingBox()).width > 64);
+  await assertNativeQuestionReply(page);
+  console.log('PASS removal/restart restores the native right-aligned question reply for the same stored answer.');
   if (process.env.DSH_TEST_ARTIFACTS) await userImage.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'user-image-native.png') });
   assert.deepEqual(errors, []);
   console.log('PASS removal/restart restores native sidebar and session navigation while preserving third-party plugin.');

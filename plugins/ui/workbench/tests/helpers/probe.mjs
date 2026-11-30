@@ -168,6 +168,65 @@ export async function apply(ctx, config) {
     }
     await writeFile(config.activity + '.pending-answer', JSON.stringify(answer));
   }
+  async function recordQuestionReply(kind) {
+    const agent = ctx.agents.get('workbench-test-alpha');
+    const { session } = agent;
+    const turn = (session.ownEvents().findLast(event => event.type === 'turn/start')?.data.turn ?? 0) + 1;
+    const userMessage = (text, source = { kind: 'user' }) => ['user/message', {
+      id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source,
+    }, { surfaceOp: 'append' }];
+    const callId = randomUUID();
+    const name = 'ask_user_question';
+    if (kind === 'late') {
+      // Mirror UserQuestionService.answer's persisted steered user message.
+      const questions = [{ id: 'account', header: 'Account', question: 'Which account should be used for this recorded action?',
+        options: [{ label: 'Personal account' }, { label: 'Work account' }] }];
+      const answers = [{ id: 'account', selected: ['Work account'] }];
+      session.append([
+        ['turn/start', { turn }],
+        userMessage('Before the recorded question reply'),
+        userMessage(JSON.stringify({ kind: 'answer_to_pending_question', tool: name, callId, questions, answers }),
+          { kind: 'user-question-reply', callId, outcome: 'answered' }),
+        userMessage('After the recorded question reply'),
+        ['turn/end', { turn, reason: { kind: 'aborted', reason: { kind: 'user' } } }],
+      ]);
+    } else if (kind === 'foreground') {
+      const questions = [
+        { id: 'regions', question: 'Which fixture regions should be included?', multiSelect: true,
+          options: [{ label: 'North region' }, { label: 'South region' }, { label: 'West region' }] },
+        { id: 'reference', question: 'Which exact reference should be preserved?' },
+      ];
+      const args = JSON.stringify({ questions: questions.map(({ multiSelect, ...question }) => ({ ...question, multi_select: multiSelect })) });
+      session.append([
+        ['turn/start', { turn }],
+        userMessage('Start the foreground question fixture'),
+        ['step/start', { turn, step: 1 }],
+        ['assistant/message', { turn, step: 1, usage: { inputTokens: 4, outputTokens: 2 }, stream: [], message: {
+          id: randomUUID(), role: 'assistant', content: [{ type: 'tool-call', id: callId, name, arguments: args }],
+          source: { kind: 'model', provider: 'fixture', model: 'Fixture model' },
+        } }, { surfaceOp: 'append' }],
+        ['tool/call', { turn, step: 1, callId, name, arguments: args }],
+      ]);
+      // Use the real foreground card and the real returned answer, then log
+      // the same tool result the native executor would log. No model runs.
+      const answer = await ctx.userQuestions.ask({ agent, questions });
+      session.append([
+        ['tool/result', { turn, step: 1, message: {
+          id: randomUUID(), role: 'tool', toolCallId: callId, content: [{ type: 'text', text: JSON.stringify(answer) }],
+          source: { kind: 'tool', callId }, isError: false,
+        } }, { surfaceOp: 'append' }],
+        ['step/end', { turn, step: 1 }],
+        ['step/start', { turn, step: 2 }],
+        ['assistant/message', { turn, step: 2, usage: { inputTokens: 4, outputTokens: 2 }, stream: [], message: {
+          id: randomUUID(), role: 'assistant', content: [{ type: 'text', text: 'The recorded answers were received.' }],
+          source: { kind: 'model', provider: 'fixture', model: 'Fixture model' },
+        } }, { surfaceOp: 'append' }],
+        ['step/end', { turn, step: 2 }],
+        ['turn/end', { turn, reason: { kind: 'completed' } }],
+      ]);
+    }
+    await ctx.sessions.flush(session);
+  }
   const recordActivity = () => {
     const { id, text } = JSON.parse(readFileSync(config.activity, 'utf8'));
     if (id === 'pending-interaction-fixture') {
@@ -177,6 +236,10 @@ export async function apply(ctx, config) {
     }
     if (id === 'schedule-clock-fixture') {
       void updateScheduledFixture(text).catch(error => ctx.logger.warn('Scheduled clock fixture failed: %s', error));
+      return;
+    }
+    if (id === 'question-reply-fixture') {
+      void recordQuestionReply(text).catch(error => ctx.logger.warn('Question reply fixture failed: %s', error));
       return;
     }
     if (id === 'question-card-fixture') {
