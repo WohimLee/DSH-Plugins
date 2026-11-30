@@ -48,17 +48,37 @@ function Action({ label, icon, run, pinned, busy }: {
     onClick={busy ? undefined : run}><Glyph icon={icon} /></button>;
 }
 
-function ProjectChildren({ project, children, sessions, showMoreLabel, depth }: {
-  project: string; children?: ReactNode; sessions: ReactNode[]; showMoreLabel: string; depth: number;
+function ProjectChildren({ project, children, sessions, showMoreLabel, depth, flatRecents }: {
+  project: string; children?: ReactNode; sessions: ReactNode[]; showMoreLabel: string; depth: number; flatRecents?: boolean;
 }) {
   const [showMore, setShowMore] = useState(false);
-  return <div className="wb-tree-children" data-wb-project-children={project}>
+  return <div className="wb-tree-children" data-wb-project-children={project} data-wb-flat-recents={flatRecents || undefined}>
     {children}
     {showMore ? sessions : sessions.slice(0, visibleLimit)}
     {!showMore && sessions.length > visibleLimit &&
       <button type="button" className="wb-tree-show-more" style={{ '--wb-depth': depth } as CSSProperties}
         onClick={() => setShowMore(true)}>{showMoreLabel}</button>}
   </div>;
+}
+
+function SessionTitle({ title }: { title: string }) {
+  const viewport = useRef<HTMLSpanElement>(null);
+  const text = useRef<HTMLSpanElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    const clip = viewport.current;
+    const content = text.current;
+    if (!clip || !content) return;
+    const measure = () => setOverflow(content.getBoundingClientRect().width > clip.getBoundingClientRect().width + 0.1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(clip);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+  return <span ref={viewport} className="wb-session-title" data-overflow={overflow || undefined}>
+    <span ref={text}>{title}</span>
+  </span>;
 }
 
 function SessionItem({ session, running, selected, depth, pinned, busy, unread, scheduled, dragProps, drop, open, toggle, menu, t, useSessionAccess }: {
@@ -73,7 +93,7 @@ function SessionItem({ session, running, selected, depth, pinned, busy, unread, 
     onContextMenu={menu} data-selected={selected || undefined} data-drop={drop} style={{ '--wb-depth': depth } as CSSProperties} {...dragProps}>
     <button type="button" className="wb-tree-label" aria-current={selected ? 'true' : undefined}
       aria-label={session.displayTitle} aria-description={unread ? t('unread') : undefined} title={session.displayTitle} onClick={open}>
-      <span>{session.displayTitle}</span>
+      <SessionTitle title={session.displayTitle} />
     </button>
     <SessionTail scheduled={scheduled} running={running} unread={unread} t={t} actions={{
       menu: <Action label={t('sessionMenu')} icon="more" run={menu} />,
@@ -474,10 +494,10 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
               run={canStartUngrouped ? startUngrouped : undefined} />}
           </div>
         </div>}
+        {tree.ungroupedInRecents && ungroupedRows.length > 0 &&
+          <ProjectChildren project={ungrouped} depth={0} sessions={ungroupedRows} showMoreLabel={t('showMore')} flatRecents />}
         {expanded && (grouped.get(section.id) ?? []).map(id => projectRow(id, section.id, 0))}
-        {ungroupedRows.length > 0 && (tree.ungroupedInRecents
-          ? <ProjectChildren project={ungrouped} depth={0} sessions={ungroupedRows} showMoreLabel={t('showMore')} />
-          : projectRow(ungrouped, section.id, 0))}
+        {!tree.ungroupedInRecents && ungroupedRows.length > 0 && projectRow(ungrouped, section.id, 0)}
       </div>
         {isDefault && <ArchivedSection t={t} useSessionAccess={useSessionAccess}
           sessions={workspaceSessions.filter(session => archived.has(session.id))}

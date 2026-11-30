@@ -51,7 +51,8 @@ export const workspaceStyles = `
   font-size: 13.5px;
   line-height: 20px;
   text-align: start;
-  padding: 3px 6px 3px calc(6px + clamp(0px, var(--wb-depth, 0) * 15px, 75px));
+  padding-block: 3px;
+  padding-inline: calc(6px + clamp(0px, var(--wb-depth, 0) * 15px, 75px)) 6px;
 }
 .wb-tree-row:is([data-wb-kind="session"], [data-external-session]) > .wb-tree-label,
 .wb-archived-title {
@@ -60,10 +61,26 @@ export const workspaceStyles = `
   font-weight: 430;
 }
 .wb-tree-row:is([data-wb-kind="session"], [data-external-session]) > .wb-tree-label {
-  padding-inline-start: calc(6px + clamp(0px, var(--wb-depth, 0) * 15px, 75px) + 16px + 7px);
+  padding-inline-start: calc(6px + clamp(0px, var(--wb-depth, 0) * 15px, 75px) + var(--wb-session-child-inset, 16px + 7px));
 }
+[data-wb-flat-recents] { --wb-session-child-inset: 0px; }
 [data-external-branch] > .wb-tree-row .wb-tree-label [aria-hidden] { flex: 0 0 16px; text-align: center; }
-.wb-tree-label span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-tree-label > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Extend just the text viewport into empty tracks, without moving action boxes. */
+.wb-tree-row[data-wb-kind="session"] {
+  --wb-tail-step: calc(var(--wb-session-tail-size) + var(--wb-session-tail-gap));
+  --wb-title-extra: var(--wb-tail-step);
+}
+.wb-tree-row[data-wb-kind="session"] .wb-session-tail { pointer-events: none; }
+.wb-tree-row[data-wb-kind="session"] .wb-session-tail > :is(.wb-tree-action, .wb-status-scheduled) { pointer-events: auto; }
+.wb-tree-label > .wb-session-title {
+  flex: none;
+  inline-size: calc(100% + var(--wb-title-extra));
+  text-overflow: clip;
+}
+.wb-session-title > span { display: block; inline-size: max-content; }
+.wb-session-title[data-overflow] { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
+.wb-session-title[data-overflow]:dir(rtl) { mask-image: linear-gradient(to left, #000 calc(100% - 24px), transparent); }
 .wb-archived-title { cursor: default; }
 .wb-tree-label svg { flex: none; }
 .wb-tree-row[data-wb-kind="section"] .wb-tree-label {
@@ -95,6 +112,18 @@ export const workspaceStyles = `
   color: var(--dsw-alias-label-primary, #eee);
 }
 .wb-tree :is(button, input):focus-visible, .wb-tree-compact:focus-visible, .wb-tree-view:focus-visible {
+  outline: 2px solid var(--dsw-alias-accent-primary, #4c95f6);
+  outline-offset: -2px;
+}
+/* The title can extend beyond its flex item; move its focus outline with it. */
+.wb-tree-row[data-wb-kind="session"] > .wb-tree-label:focus-visible { position: relative; outline: none; }
+.wb-tree-row[data-wb-kind="session"] > .wb-tree-label:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  inset-inline-end: calc(-1 * var(--wb-title-extra));
+  pointer-events: none;
+  border-radius: inherit;
   outline: 2px solid var(--dsw-alias-accent-primary, #4c95f6);
   outline-offset: -2px;
 }
@@ -132,8 +161,7 @@ export const workspaceStyles = `
 .wb-activity-heading small, .wb-activity-preview { color: var(--dsw-alias-label-secondary, #999); }
 .wb-activity-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; margin: 3px 6px 0; }
 
-/* Keep all end tracks anchored independently of label indentation and state.
-   Preserve the existing title width in both pointer modes. */
+/* Keep action and status tracks anchored; only the text viewport uses empty tracks. */
 .wb-session-tail {
   --wb-tail-col: var(--wb-session-tail-size);
   display: grid;
@@ -155,26 +183,36 @@ export const workspaceStyles = `
 /* The persistent pin owns the primary track; on desktop an idle clock may share the row. */
 .wb-session-tail:has(> [data-pinned]) > :is(.wb-status-running, .wb-status-unread) { grid-column: auxiliary; }
 .wb-session-tail:has(> [data-pinned]) > .wb-status-scheduled { grid-column: menu; }
-.wb-session-tail:has(> .wb-status-running) > [aria-pressed="false"] { grid-column: auxiliary; }
 .wb-session-tail > .wb-tree-action { inline-size: var(--wb-tail-col); block-size: var(--wb-tail-col); }
 @media (hover: hover) {
-  /* Keep the same buttons and tab stops while reserving their space. */
-  .wb-tree-row[data-wb-kind="session"]:not(:hover, :has(:focus-visible)) .wb-session-tail > .wb-tree-action:not([data-pinned]) {
-    opacity: 0;
-    pointer-events: none;
+  /* On desktop the first visible track sets the end of the title. */
+  .wb-tree-row[data-wb-kind="session"]:not(:hover, :has(:focus-visible)) {
+    --wb-title-extra: calc(2 * var(--wb-tail-step));
+    &:has(.wb-session-tail > [data-pinned]):has(.wb-session-tail > :is(.wb-status-running, .wb-status-unread)) { --wb-title-extra: 0px; }
+    &:has(.wb-session-tail > [data-pinned]):has(.wb-status-scheduled) { --wb-title-extra: var(--wb-tail-step); }
+    &:not(:has(.wb-session-tail > :is([data-pinned], .wb-status-running, .wb-status-unread, .wb-status-scheduled))) {
+      --wb-title-extra: calc(2 * var(--wb-tail-step) + var(--wb-session-tail-size) + 6px);
+    }
+    & .wb-session-tail > .wb-tree-action:not([data-pinned]) { opacity: 0; pointer-events: none; }
   }
-  .wb-tree-row[data-wb-kind="session"]:is(:hover, :has(:focus-visible)) .wb-session-tail > :is(.wb-status-scheduled, .wb-status-unread) {
-    display: none;
+  .wb-tree-row[data-wb-kind="session"]:is(:hover, :has(:focus-visible)) .wb-session-tail {
+    & > :is(.wb-status-scheduled, .wb-status-unread) { display: none; }
+    /* Keep the status available to assistive technology without covering the pin. */
+    & > .wb-status-running { opacity: 0; pointer-events: none; }
   }
 }
 @media (hover: none) {
-  /* Keep touch actions visible; the extra start track never changes title width. */
   .wb-session-tail[data-actions] {
     grid-template-columns: [touch] var(--wb-tail-col) [auxiliary] var(--wb-tail-col) [menu] var(--wb-tail-col) [primary] var(--wb-tail-col);
   }
   .wb-session-tail[data-actions] > [data-wb-tail-slot="touch"] { display: block; }
   .wb-session-tail[data-actions] > .wb-status-scheduled { grid-column: auxiliary; }
-  .wb-session-tail:has(> [aria-pressed="false"]) > .wb-status-unread { grid-column: auxiliary; }
+  .wb-session-tail:has(> [aria-pressed="false"]) > .wb-status-unread,
+  .wb-session-tail:has(> .wb-status-running) > [aria-pressed="false"] { grid-column: auxiliary; }
+  .wb-tree-row[data-wb-kind="session"]:not(:has(.wb-status-scheduled),
+    :has(.wb-status-unread):has([aria-pressed]), :has(.wb-status-running):has([aria-pressed])) {
+    --wb-title-extra: calc(2 * var(--wb-tail-step));
+  }
 }
 .wb-status-scheduled {
   display: inline-flex;
