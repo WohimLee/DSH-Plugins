@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { desktopPackages } from '../deliver.mjs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { desktopPackages, matchesInstalledArchive } from '../deliver.mjs';
 
 function plugin(slug, dependencies = {}, status = 'verified') {
   return {
@@ -35,4 +39,23 @@ test('Desktop delivery includes direct and transitive consumers of shared runtim
   assert.deepEqual(selected(['packages/shared-ui/src/index.ts']), ['workbench']);
   assert.deepEqual(selected(['packages/shared-icons/src/index.ts']), ['workbench', 'model-picker']);
   assert.deepEqual(selected(['pnpm-lock.yaml']), ['workbench', 'model-picker']);
+});
+
+test('a prior local archive is reusable only when its bytes match the delivery digest', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-delivery-reuse-'));
+  const prior = join(dir, 'prior build.tgz');
+  const data = Buffer.from('artifact from the prior delivery');
+  const pkg = { tarball: join(dir, 'new-build.tgz'), sha256: createHash('sha256').update(data).digest('hex') };
+  writeFileSync(prior, data);
+  try {
+    assert.equal(matchesInstalledArchive(pkg, `file:${prior}`), true);
+    assert.equal(matchesInstalledArchive(pkg, '0.5.47'), false);
+    assert.equal(matchesInstalledArchive(pkg, `file:${dir}`), false);
+    assert.equal(matchesInstalledArchive(pkg, `file:${pkg.tarball}`), false);
+    writeFileSync(prior, 'different build with the same path');
+    assert.equal(matchesInstalledArchive(pkg, `file:${prior}`), false);
+  } finally {
+    unlinkSync(prior);
+    rmdirSync(dir);
+  }
 });

@@ -299,10 +299,18 @@ function installedSource(pkg) {
   return readJson(join(profileDir, 'package.json')).dependencies?.[pkg.name];
 }
 
+export function matchesInstalledArchive(pkg, source) {
+  if (typeof source !== 'string' || !source.startsWith('file:/')) return false;
+  // A prior delivery can keep its source path when its archive is byte-identical.
+  // Do not accept directories, registry specs, or a matching version alone.
+  try { return digest(readFileSync(source.slice(5))) === pkg.sha256; }
+  catch { return false; }
+}
+
 function assertInstalled(pkg) {
   assertArchive(pkg);
-  if (installedSource(pkg) !== `file:${pkg.tarball}`) {
-    throw new Error(`${pkg.name}: daily profile does not reference ${pkg.tarball}`);
+  if (!matchesInstalledArchive(pkg, installedSource(pkg))) {
+    throw new Error(`${pkg.name}: daily profile does not reference an archive identical to ${pkg.tarball}`);
   }
   const moduleDir = join(profileDir, 'node_modules', pkg.name);
   for (const file of pkg.entries) {
@@ -331,7 +339,7 @@ async function install(receipt) {
   reserve(receipt);
   save(receipt, { desktopVersion: version });
   if (running) {
-    const remaining = receipt.packages.filter(pkg => installedSource(pkg) !== `file:${pkg.tarball}`);
+    const remaining = receipt.packages.filter(pkg => !matchesInstalledArchive(pkg, installedSource(pkg)));
     if (remaining.length) {
       for (const pkg of remaining) console.log(`${pkg.name}: ${pkg.tarball}`);
       stage(receipt, '待安装', 'Desktop 正在运行。由本会话用电脑操作在插件页安装上列 tarball，启用并验收后继续。');
@@ -343,7 +351,7 @@ async function install(receipt) {
     const env = { ...process.env, DSH_HOME: desktopHome };
     for (const pkg of receipt.packages) {
       if (desktopApp().running) throw new Error('Desktop opened during CLI installation. Continue from its plugin page.');
-      if (installedSource(pkg) !== `file:${pkg.tarball}`) {
+      if (!matchesInstalledArchive(pkg, installedSource(pkg))) {
         run(cli, ['plugin', '--profile', 'desktop', 'add', pkg.tarball], { env, log: join(dirname(receipt.file), 'install.log') });
       }
       assertInstalled(pkg);

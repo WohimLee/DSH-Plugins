@@ -106,7 +106,7 @@ pnpm deliver start <已确认的任务基线提交>
 
 后交付者先同步最新集成基线，确认待构建提交包含前一项已验收的改动（可用 `git merge-base --is-ancestor <前项提交> HEAD` 核对）。从包含两项改动的干净源码重新构建、检查并打包。安装后走通本次入口，再复验前一项受影响的入口。将源码提交、包版本、可区分本次构建的 tarball 路径或摘要、Desktop 版本和两项结果记回清单。
 
-1. 使用交付凭证中的 tarball。Desktop 已打开时依次进入 Plugins → Add plugin → Install a third-party plugin，输入 tarball 的绝对路径，安装后按需点击 Enable now。更新同版本时也使用本次的新包。应用内更新可保留正在使用的窗口。
+1. 使用交付凭证中的 tarball。Desktop 已打开时依次进入 Plugins → Add plugin → Install a third-party plugin，输入 tarball 的绝对路径，安装后按需点击 Enable now。更新同版本时也使用本次的新包；若交付器确认日用安装来源是与新包 SHA-256 完全相同的本地归档，则保留原安装路径，不重复安装。`finish` 仍逐文件核对安装内容并要求实际运行证据。应用内更新可保留正在使用的窗口。
 2. 在插件详情核对实际安装来源、开关和组件运行状态。走一次本次改动的入口。例如项目编辑改动，从项目菜单点 Edit，看到新版弹窗，再点空白处确认关闭。同包接续时复验上一项受影响的入口。
 3. 用 `finish` 记录实际结果。安装失败时诊断并重试适用路径。受本机 Desktop 版本、锁屏或外部账号限制时，用 `block` 记录具体阻塞和恢复条件。
 
