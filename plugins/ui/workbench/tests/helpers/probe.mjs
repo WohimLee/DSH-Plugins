@@ -242,6 +242,19 @@ export async function apply(ctx, config) {
       void recordQuestionReply(text).catch(error => ctx.logger.warn('Question reply fixture failed: %s', error));
       return;
     }
+    if (id === 'turn-error-fixture') {
+      const session = ctx.agents.get('workbench-test-alpha').session;
+      const turn = (session.ownEvents().findLast(event => event.type === 'turn/start')?.data.turn ?? 0) + 1;
+      // A synthetic durable failure exercises the real terminal Chat node without sending a request.
+      session.append([
+        ['turn/start', { turn }],
+        ['user/message', { id: randomUUID(), role: 'user', content: [{ type: 'text', text: 'Show the model service status' }], source: { kind: 'user' } }, { surfaceOp: 'append' }],
+        ['step/start', { turn, step: 1 }],
+        ['step/end', { turn, step: 1 }],
+        ['turn/end', { turn, reason: { kind: 'error', error: { code: 'SERVER', message: text } } }],
+      ]);
+      return;
+    }
     if (id === 'question-card-fixture') {
       const agent = ctx.agents.get('workbench-test-alpha');
       const options = [

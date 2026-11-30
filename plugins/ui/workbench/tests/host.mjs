@@ -9,6 +9,7 @@ import { createProbe } from './helpers/probe.mjs';
 import { checkWindowDrag } from './helpers/window-drag.mjs';
 import { assertNativeQuestionReply, checkQuestionReplies } from './helpers/question-reply.mjs';
 import { checkFilePreview } from './helpers/file-preview.mjs';
+import { checkTurnError } from './helpers/turn-error.mjs';
 
 const directory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(directory, '../../..');
@@ -945,6 +946,7 @@ try {
   }
   await page.mouse.move(100, 100);
   await hoverDiff.waitFor({ state: 'detached' });
+  await checkTurnError({ page, recordMessage, saveScreenshot: saveFolderScreenshot });
   await theme.evaluate(node => node.remove());
   console.log('PASS composer, Edited files card and hover diff typography at 100% with 15px host preferences, plus dark and light user bubbles.');
   const question = page.locator('[data-question-key]');

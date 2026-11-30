@@ -53,6 +53,12 @@ html[data-dsh-workbench] body[data-ds-dark-theme] [data-conversation-content] [d
   margin-block-start: 0.85em;
 }
 
+/* Keep the native terminal failure diagnostic below the title and message. */
+html[data-dsh-workbench] [data-conversation-content] [data-chat-flow-kind="turn-error"] [role="status"] > code {
+  font-size: 11px;
+  line-height: 16px;
+}
+
 /* Only the Workbench view of a settled question batch uses this treatment. */
 [data-wb-question-reply] {
   min-inline-size: 0;
