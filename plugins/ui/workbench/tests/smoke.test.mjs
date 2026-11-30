@@ -55,7 +55,8 @@ test('Client factory preserves native slot owners; disposal restores native navi
   const list = { getSnapshot: () => ({ ids: [], byId: {} }), subscribe: () => () => {} };
   const cleanups = [];
   const ctx = {
-    uiSession: { sessionStatus: { getSnapshot: () => new Map(), subscribe: () => () => {} } },
+    uiSession: { sessionStatus: { getSnapshot: () => new Map(), subscribe: () => () => {} },
+      registerPendingInteraction: () => () => () => {} },
     inject(names, callback) {
       if (names.includes('remote.workbenchSessions')) callback(ctx);
       return { async dispose() {} };
@@ -63,9 +64,10 @@ test('Client factory preserves native slot owners; disposal restores native navi
     remote: { $mount: async () => async () => {} },
     effect(fn) { const off = fn(); if (typeof off === 'function') cleanups.push(off); return off; },
     slots: {
+      entries: name => core.entries(name),
       entriesOfSlot: name => core.entriesOfSlot(name),
       subscribe: (name, fn) => core.subscribe(name, fn),
-      inject(_name, fn) { fn(); },
+      inject(_name, fn) { const off = fn(); return typeof off === 'function' ? off : () => {}; },
       register(options, component) { const off = core.register(options, component); cleanups.push(off); return off; },
     },
     locale: { register: () => () => {}, subscribe: () => () => {} },

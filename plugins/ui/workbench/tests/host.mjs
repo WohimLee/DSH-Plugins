@@ -35,7 +35,7 @@ function run(command, args, cwd = temp) {
   });
 }
 const command = args => run(process.execPath, [cli, ...args]);
-const recordMessage = (id, text) => writeFile(join(temp, 'activity'), JSON.stringify({ id, text }));
+const recordMessage = (id, text) => writeFile(join(temp, 'activity'), JSON.stringify({ id, text, eventId: crypto.randomUUID() }));
 async function startHost(port = '0', patch) {
   const child = spawn(process.execPath, [cli, 'web', ...(patch ? ['--patch', patch] : []), '--port', port, '--no-open'],
     { cwd: temp, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -1898,16 +1898,197 @@ try {
   await assertComposerFocus('restoring the saved dock after overlay dismissal does not take focus');
 
   await changesCheckout.click();
-  await right.getByText('Fixture Git diff body', { exact: true }).waitFor();
+  // keepMounted tabs remain in the DOM while inactive: all preview assertions
+  // must target the visible panel, never an old session's hidden copy.
+  const compact = right.locator('[data-wb-compact-changes]:visible');
+  const compactFile = path => compact.locator(`[data-compact-file="${path}"]`);
+  const longFile = compactFile('src/long-lines.ts');
+  const longDiff = longFile.getByRole('region', { name: 'Diff code', exact: true }).first();
+  const compactTools = compact.locator('.wb-compact-tools');
+  const unified = compactTools.getByRole('button', { name: 'Unified', exact: true });
+  const split = compactTools.getByRole('button', { name: 'Split', exact: true });
+  const wrap = compactTools.getByRole('button', { name: 'Wrap lines', exact: true });
+  const filterFiles = compact.getByRole('searchbox', { name: 'Filter files', exact: true });
+  await longDiff.waitFor();
+  assert.equal(await unified.getAttribute('aria-pressed'), 'true', 'Summary starts its own preview in Unified mode');
+  assert.equal(await split.getAttribute('aria-pressed'), 'false');
+  assert.equal(await wrap.getAttribute('aria-pressed'), 'false', 'long lines start unwrapped, not clipped');
+  assert.equal(await right.getByText('Fixture Git diff body', { exact: true }).isVisible(), false,
+    'Summary does not replace or enter the native Changes renderer');
+  assert.equal(await compact.locator('[data-compact-file]').count(), 5);
+  assert.deepEqual(await page.evaluate(() => window.__workbenchProbeForge.reads.at(-1)), {
+    sessionId: 'workbench-test-beta', scope: { kind: 'branch', base: null, commits: null }, aborted: false, revision: 0,
+  }, 'the preview requests the public local branch diff contract');
+  const assertCompactFirstScreen = async label => {
+    const layout = await compact.evaluate(panel => {
+      const top = panel.querySelector('.wb-compact-top');
+      const base = panel.querySelector('.wb-compact-base');
+      const repo = panel.querySelector('.wb-compact-repo');
+      const panelBox = panel.getBoundingClientRect();
+      const inside = element => { const box = element.getBoundingClientRect();
+        return box.x >= panelBox.x - 1 && box.right <= panelBox.right + 1 && box.y >= panelBox.y && box.bottom <= panelBox.bottom; };
+      return { fits: panel.scrollWidth <= panel.clientWidth + 1, topFits: top.scrollWidth <= top.clientWidth + 1,
+        baseVisible: inside(base), totalsVisible: inside(repo), base: base.textContent, totals: repo.textContent,
+        viewportFits: panelBox.x >= 0 && panelBox.right <= innerWidth + 1 };
+    });
+    assert.deepEqual({ ...layout, base: undefined, totals: undefined }, {
+      fits: true, topFits: true, baseVisible: true, totalsVisible: true, viewportFits: true, base: undefined, totals: undefined,
+    }, `${label}: the compact tools, base and totals fit the first screen`);
+    assert.match(layout.base, /Base.*origin\/workbench-fixture-base.*fixture\/compact-preview/);
+    assert.match(layout.totals, /5\s*\+12\s*−3/);
+  };
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('[data-wb-compact-changes]');
+    const box = panel?.getBoundingClientRect();
+    return box && box.width > 200 && box.right <= innerWidth + 1;
+  }, undefined, { timeout: 4000 });
+  await assertCompactFirstScreen('wide');
+  const assertLongEndReachable = async (marker, label) => {
+    const measured = await longDiff.evaluate((region, marker) => {
+      const code = [...region.querySelectorAll('code')].find(code => code.textContent.endsWith(marker));
+      const text = code.firstChild;
+      const range = document.createRange();
+      range.setStart(text, text.textContent.length - marker.length); range.setEnd(text, text.textContent.length);
+      const before = range.getBoundingClientRect();
+      const box = region.getBoundingClientRect();
+      region.scrollLeft += before.right - box.right + 2;
+      const end = range.getBoundingClientRect();
+      return { overflows: region.scrollWidth > region.clientWidth, scrolled: region.scrollLeft > 0,
+        endReadable: end.left >= box.left - 1 && end.right <= box.right + 1,
+        whiteSpace: getComputedStyle(code.parentElement).whiteSpace };
+    }, marker);
+    assert.deepEqual(measured, { overflows: true, scrolled: true, endReadable: true, whiteSpace: 'pre' },
+      `${label}: horizontal scrolling exposes the complete ${marker}, not just an overflowing table`);
+  };
+  await assertLongEndReachable('OLD_LINE_END_MARKER', 'Unified');
+  await assertLongEndReachable('NEW_LINE_END_MARKER', 'Unified');
+  await split.click();
+  assert.equal(await longDiff.getAttribute('data-split'), 'true');
+  assert.equal(await longDiff.locator('tr').first().locator('td').count(), 6);
+  await assertLongEndReachable('OLD_LINE_END_MARKER', 'Split old side');
+  await assertLongEndReachable('NEW_LINE_END_MARKER', 'Split new side');
+  await wrap.click();
+  assert.equal(await longDiff.getAttribute('data-wrap'), 'true');
+  assert.deepEqual(await longDiff.evaluate(region => ({ fits: region.scrollWidth <= region.clientWidth + 1,
+    wrapped: [...region.querySelectorAll('code')].filter(code => /LINE_END_MARKER$/.test(code.textContent))
+      .every(code => code.parentElement.getBoundingClientRect().height > 40 && getComputedStyle(code.parentElement).whiteSpace === 'pre-wrap') })),
+  { fits: true, wrapped: true }, 'Split wrap displays the full long lines within the panel');
+  await unified.click();
+  assert.equal(await longDiff.getAttribute('data-split'), 'false');
+  assert.ok(await longDiff.evaluate(region => region.scrollWidth <= region.clientWidth + 1), 'Unified wrap also fits');
+  await wrap.click();
+  await assertLongEndReachable('NEW_LINE_END_MARKER', 'Unified after disabling wrap');
+  await longDiff.evaluate(region => { region.scrollLeft = 0; });
+  assert.deepEqual(await longDiff.locator('code').first().evaluate(code => {
+    const style = getComputedStyle(code); return [style.fontSize, style.lineHeight, style.fontFamily.includes('monospace')];
+  }), ['12px', '20px', true], 'compact code retains its scoped monospace density');
+  await filterFiles.fill('PREVIOUS');
+  assert.equal(await compact.locator('[data-compact-file]').count(), 1, 'case-insensitive filtering includes the previous rename path');
+  await compactFile('src/second.ts').getByText('second new', { exact: true }).waitFor();
+  await assertCompactFirstScreen('filtered totals still describe the full comparison');
+  await filterFiles.fill('missing-compact-fixture');
+  await compact.getByText('No matching files', { exact: true }).waitFor();
+  await filterFiles.fill('');
+  await compactFile('assets/fixture.bin').getByText('Binary file', { exact: true }).waitFor();
+  await compactFile('generated/oversized.txt').getByText('File too large to preview', { exact: true }).waitFor();
+  await compactFile('docs/renamed.md').getByText('No text hunks (rename or mode change)', { exact: true }).waitFor();
+  await compact.getByText('Untracked files omitted: 2', { exact: true }).waitFor();
+  await compact.getByRole('combobox', { name: 'All files', exact: true }).selectOption('src/second.ts');
+  assert.ok(await compactFile('src/second.ts').evaluate(file => {
+    const scroll = file.closest('.wb-compact-scroll').getBoundingClientRect();
+    const box = file.getBoundingClientRect(); return box.top >= scroll.top - 1 && box.top < scroll.bottom;
+  }), 'the file navigator scrolls the selected file into the diff viewport');
+  await assertCompactFirstScreen('after file navigation');
+  const firstFileToggle = longFile.getByRole('button', { name: /src\/long-lines\.ts/ });
+  await firstFileToggle.click();
+  await longDiff.waitFor({ state: 'hidden' });
+  await firstFileToggle.press('Enter');
+  await longDiff.waitFor();
+  const viewed = longFile.getByRole('checkbox', { name: 'Viewed', exact: true });
+  const storageBeforeViewed = await page.evaluate(() => ({ ...localStorage }));
+  await viewed.check();
+  assert.equal(await viewed.isChecked(), true);
+  const changedStorageKeys = await page.evaluate(before => Object.keys(localStorage)
+    .filter(key => localStorage.getItem(key) !== before[key]), storageBeforeViewed);
+  assert.deepEqual(changedStorageKeys, ['dsh-workbench.compact-viewed.v1'], 'Viewed changes only plugin-owned preview storage');
+  await compact.getByText('Saved only for this preview, not native review.', { exact: true }).first().waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('workbench-probe-forge-update')));
+  await compactTools.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await longFile.getByText('REFRESHED_DIFF_MARKER', { exact: true }).waitFor();
+  assert.ok(await page.evaluate(() => window.__workbenchProbeForge.refreshes.some(item => item.sessionId === 'workbench-test-beta')),
+    'Refresh calls the public Forge reinspection operation, not just cached follow');
+  assert.equal(await viewed.isChecked(), false, 'a changed digest invalidates the old Viewed mark');
+  await longFile.getByText('Changed since viewed', { exact: true }).waitFor();
+  await viewed.check();
+  for (const colorScheme of questionThemes) {
+    await setQuestionTheme(colorScheme);
+    await assertCompactFirstScreen(colorScheme);
+    const palette = await compact.evaluate(panel => {
+      const color = selector => getComputedStyle(panel.querySelector(selector)).color;
+      return { text: getComputedStyle(panel).color, fill: getComputedStyle(panel).backgroundColor,
+        added: color('.wb-compact-repo b'), deleted: color('.wb-compact-repo em'),
+        addFill: getComputedStyle(panel.querySelector('[data-line="added"]')).backgroundColor,
+        delFill: getComputedStyle(panel.querySelector('[data-line="deleted"]')).backgroundColor };
+    });
+    assert.notEqual(palette.text, palette.fill, `${colorScheme}: code text differs from its surface`);
+    const codePalette = await longDiff.locator('code').first().evaluate(questionPalette);
+    assert.ok(questionContrast(onBackground(codePalette.text, codePalette.surface), codePalette.surface) >= 4.5,
+      `${colorScheme}: compact code remains readable on the rendered surface`);
+    assert.notEqual(palette.added, palette.deleted, `${colorScheme}: additions and deletions remain distinct`);
+    assert.notEqual(palette.addFill, palette.delFill, `${colorScheme}: diff rows retain distinct red/green fills`);
+    if (process.env.DSH_TEST_ARTIFACTS) await right.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, `compact-changes-${colorScheme}.png`) });
+  }
+  await setQuestionTheme('dark');
+  await resizeSummaryWindow(1180);
+  await assertCompactFirstScreen('narrow');
+  await split.click();
+  await wrap.click();
+  assert.ok(await longDiff.evaluate(region => region.scrollWidth <= region.clientWidth + 1), 'narrow Split wrap fits');
+  if (process.env.DSH_TEST_ARTIFACTS) await right.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'compact-changes-narrow-split.png') });
+  await wrap.click();
+  await assertLongEndReachable('NEW_LINE_END_MARKER', 'narrow Split');
+  await resizeSummaryWindow(wideWidth);
   await page.waitForFunction(() => document.querySelector('[data-conversation-content]')?.clientWidth < 1020,
     undefined, { timeout: 3000 });
   await assertSummaryClosed('the native right rail hides the dock without opening an overlay');
   await summaryButton.click();
   await overlaySummary.waitFor();
-  await right.getByText('Fixture Git diff body', { exact: true }).waitFor();
+  await compact.waitFor();
   await right.locator('[data-sidebar-right-toggle]:visible').click();
   await right.waitFor({ state: 'detached' });
   await dockedSummary.waitFor();
+  await changesCheckout.click();
+  await longDiff.waitFor();
+  assert.equal(await viewed.isChecked(), true, 'the preview-owned mark survives close and reopen');
+  assert.equal(await split.getAttribute('aria-pressed'), 'true', 'a retained compact tab preserves its selected mode');
+  await openSummarySession(alpha, 'Workbench alpha', 'workbench-test-alpha');
+  assert.equal(await compact.isVisible(), false, 'switching sessions never shows beta’s retained preview');
+  await closeRestoredRightRail();
+  await openSummarySession(beta, 'Workbench beta', 'workbench-test-beta');
+  if (!await compact.isVisible()) {
+    await closeRestoredRightRail();
+    await dockedSummary.waitFor();
+    await changesCheckout.click();
+  }
+  await longDiff.waitFor();
+  assert.equal(await viewed.isChecked(), true, 'returning to the original session restores its own Viewed mark');
+  await compactTools.getByRole('button', { name: 'Comments & change requests', exact: true }).click();
+  await right.getByText('Fixture native review body', { exact: true }).waitFor();
+  assert.equal(await compact.isVisible(), false, 'review fallback selects the native review tab, not the keepMounted preview');
+  await right.getByRole('tab', { name: /Changes preview/ }).click();
+  await compact.waitFor();
+  await compactTools.getByRole('button', { name: 'Native Changes', exact: true }).click();
+  await right.getByText('Fixture Git diff body', { exact: true }).waitFor();
+  assert.equal(await compact.isVisible(), false, 'Native Changes selects the unchanged registered forge-changes fixture');
+  await right.getByRole('button', { name: 'New tab', exact: true }).click();
+  await guide.waitFor();
+  await guide.getByRole('button', { name: 'Changes', exact: true }).click();
+  await right.getByText('Fixture Git diff body', { exact: true }).waitFor();
+  assert.equal(await compact.isVisible(), false, 'the original Guide Changes route remains native');
+  await right.locator('[data-sidebar-right-toggle]:visible').click();
+  await right.waitFor({ state: 'detached' });
+  await dockedSummary.waitFor();
+  console.log('PASS Summary compact Changes: Unified/Split, wrap and full long-line scroll, base/totals, filter, metadata, refresh, own Viewed, theme/narrow fits, session/reopen and unchanged native fallbacks.');
   assert.equal(await overlaySummary.isVisible(), false, 'restoring width switches to dock, not the temporary overlay');
   assert.equal(await summaryTask.evaluate(row => row.localName), 'button', 'official Scheduled detail is available in the packaged host');
   await summaryTask.press('Enter');

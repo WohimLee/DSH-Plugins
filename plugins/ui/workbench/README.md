@@ -8,6 +8,13 @@
 - **接入方式**。Workbench 在 `shell.overlay` 用 `id: 'dsh-workbench:activity'` 添加功能栏，并以 `priority: -100` 覆盖 `sidebar.workspaces` 和 `sidebar.brand.name`。列表读取宿主项目和会话，通过 `uiWorkspace` 打开会话，通过 `workspaces` 更新置顶。切回原生列表时撤销列表覆盖。停用插件会移除功能栏并恢复这两个插槽的原生条目。 [客户端注册](src/client/index.tsx) · [列表切换](src/client/workspace/view.tsx)
 - **验证证据**。见[验证记录](#验证记录)和 [plugin.meta.json](plugin.meta.json)，其中有 DSH `0.2.2-rc.5` 的隔离 Web 热启停及 Desktop 列表切换证据。
 
+### 问卡并存与紧凑变更预览
+
+- 普通工具调用问卡通过 `conversation.input.dock` 放在原生输入框上方；使用公共插槽注册元数据中的原生 question component、store 与 inject，及 carrier 的 hide/reveal 生命周期，不复制输入框或修改 renderer 的隐藏节点。只接管有 callId 且可安全隐藏的普通问题；审批、计划确认、历史 review 和关闭即取消的旧式请求仍由原生接管。停用恢复尚未结束的原生问卡。
+- Summary 的 Changes 打开 Workbench 自有 `dsh-workbench:compact-changes` 右栏页，读取公开 `forgePanel.localDiff` 的默认 branch 比较。默认单列，支持对照、折行/横滚、文件筛选、文件跳转和本地 Viewed。Viewed 按当前会话、检出、基线与文件摘要保存，仅属于此预览，不与原生审查标记混用。基线与总增删量不随筛选隐藏。
+- 「原生变更」「评论与变更请求」保留正式 Forge 入口；原生右栏标签、Guide 的 Changes 与审查默认布局不改变。Forge 不可用时不展示假数据；停用提供方后相应入口禁用。刷新调用正式 Forge reinspection，切会话、隐藏、关闭与连接重置取消过期读取。
+- 验证阶段：34 项单测与全仓检查通过；候选已通过隔离 rc.5 / Chromium 158 完整宿主，覆盖 keyed 问卡与同一原生草稿DOM/模型并存、实际提交，以及紧凑预览深浅色、窄窗、双列横滚、refresh 和原生回退。补充的正式定时工具关闭重开、选择保留、切会话独立草稿、模型菜单实点及深浅色 460px 窄窗已通过；正式包 Desktop 验收仍在进行。不将候选 Web 结果当作正式 Desktop 交付。
+
 ## 源码组织评估
 
 采用 workspace，不使用 Git submodule。插件由本仓库统一维护，需要与构建、目录和宿主兼容验证同步修改，目前没有独立团队、仓库权限或外部上游源码同步需求。模块在包内组织，一个安装包独立发布；维护团队、权限边界或源码来源发生变化时重新评估。

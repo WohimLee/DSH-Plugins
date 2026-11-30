@@ -131,17 +131,96 @@ export async function checkQuestionReplies({ page, recordMessage, setTheme, save
   }
   assert.notEqual(inks[0], inks[1], 'answer ink follows the host theme');
 
+  // Capture the resident DOM before the keyed Host request. The plugin must
+  // move only the question, never replace/clone/remount the native composer.
+  const residentBar = content.locator('[data-composer-card]');
+  const residentEditor = residentBar.locator('[contenteditable="true"]');
+  await residentBar.waitFor({ state: 'visible' });
+  const draftBeforeQuestion = 'Unsent native draft — coexist fixture';
+  await residentEditor.fill(draftBeforeQuestion);
+  let residentNode = await residentBar.elementHandle();
+  let editorNode = await residentEditor.elementHandle();
   await recordMessage('question-reply-fixture', 'foreground');
+  const questionDock = content.locator('[data-workbench-question-dock]');
+  await questionDock.waitFor({ state: 'visible' });
   await pending.getByRole('heading', { name: 'Which fixture regions should be included?' }).waitFor();
+  assert.equal(await residentBar.count(), 1, 'exactly one original native composer exists');
+  await residentBar.waitFor({ state: 'visible' });
+  assert.equal(await residentBar.evaluate((node, original) => node === original, residentNode), true, 'question arrival retains resident bar DOM');
+  assert.equal(await residentEditor.evaluate((node, original) => node === original, editorNode), true, 'question arrival retains draft editor DOM');
+  assert.equal(await residentEditor.textContent(), draftBeforeQuestion, 'ordinary question does not consume or rewrite the native draft');
+  const modelSeat = residentBar.locator('[data-slot="conversation.input.model"]');
+  await modelSeat.waitFor({ state: 'visible' });
+  assert.ok(await modelSeat.getByRole('button').count() > 0, 'original native model control remains rendered');
+  const modelButton = modelSeat.getByRole('button').first();
+  assert.equal(await modelButton.isEnabled(), true, 'ordinary question leaves native model control enabled');
+  await modelButton.click();
+  await page.keyboard.press('Escape');
+  assert.equal(await residentEditor.textContent(), draftBeforeQuestion, 'opening and closing native model menu does not consume the message draft');
+  const dockBox = await questionDock.boundingBox(), barBox = await residentBar.boundingBox();
+  assert.ok(dockBox && barBox && dockBox.y + dockBox.height <= barBox.y + 0.5, 'ordinary card occupies allocated flow above, not over, the original bar');
+  const overlayFallback = content.locator('[data-chain-overlay-fallback="conversation.composer"]');
+  assert.equal(await overlayFallback.evaluate(node => node.style.display), 'contents', 'renderer itself exposes its natural fallback; no hidden-composer CSS override');
+  await saveScreenshot(content, 'question-coexist-keyed-card-native-draft-model');
   assert.equal(await replies.count(), 1, 'the new question is not yet a submitted record');
   const north = pending.getByRole('checkbox', { name: 'North region', exact: true });
   await north.click();
+  // Closing a keyed card hides it, never answers/cancels the request. The
+  // original tool row must reopen that same native question draft.
+  await pending.getByRole('button', { name: 'Close the panel — reopen it from the tool call', exact: true }).click();
+  await questionDock.waitFor({ state: 'hidden' });
+  assert.equal(await residentEditor.textContent(), draftBeforeQuestion);
+  const waitingTool = content.locator('[data-tool="ask_user_question"][data-state="running"]');
+  await waitingTool.waitFor({ state: 'visible' });
+  await waitingTool.getByRole('button', { name: 'Answer', exact: true }).click();
+  await questionDock.waitFor({ state: 'visible' });
+  assert.equal(await north.isChecked(), true, 'tool-row reopen restores the native per-question selection');
+  assert.equal(await residentBar.evaluate((node, original) => node === original, residentNode), true, 'close/reopen does not remount native composer');
+
+  // Session navigation remounts its scoped question presentation, but both
+  // independent drafts must restore from their original owners on return.
+  await page.locator('[data-row-key="session:workbench-test-beta"]').getByRole('button').first().click();
+  await page.locator('[data-conversation-session="workbench-test-beta"]').waitFor();
+  await page.locator('[data-row-key="session:workbench-test-alpha"]').getByRole('button').first().click();
+  await page.locator('[data-conversation-session="workbench-test-alpha"]').waitFor();
+  await questionDock.waitFor({ state: 'visible' });
+  assert.equal(await north.isChecked(), true, 'question selection survives switching sessions');
+  assert.equal(await residentEditor.textContent(), draftBeforeQuestion, 'native message draft survives switching sessions independently');
+  // The resident content occurrence intentionally keeps the editor node across
+  // session switches in this host; capture the post-navigation identities too.
+  await residentNode.dispose();
+  await editorNode.dispose();
+
+  const originalViewport = page.viewportSize();
+  await page.setViewportSize({ width: 460, height: originalViewport.height });
+  const narrowDrawer = page.locator('[data-sidebar-drawer]');
+  if (await narrowDrawer.count() && await narrowDrawer.getAttribute('data-sidebar-collapsed') !== 'true') {
+    await narrowDrawer.locator('[data-sidebar-mask]').click({ position: { x: 435, y: 72 } });
+  }
+  for (const theme of ['light', 'dark']) {
+    await setTheme(theme);
+    await residentBar.waitFor({ state: 'visible' });
+    const questionRect = await questionDock.boundingBox(), nativeRect = await residentBar.boundingBox();
+    assert.ok(questionRect && nativeRect && questionRect.y + questionRect.height <= nativeRect.y + 0.5, `${theme}: narrow keyed card does not cover native composer`);
+    assert.equal(await north.isChecked(), true);
+    await saveScreenshot(content, `question-coexist-${theme}-narrow`);
+  }
+  await page.setViewportSize(originalViewport);
+  await residentBar.waitFor({ state: 'visible' });
+  residentNode = await residentBar.elementHandle();
+  editorNode = await residentEditor.elementHandle();
   await pending.getByRole('checkbox', { name: 'West region', exact: true }).click();
   await north.press('ArrowRight');
   await pending.getByRole('heading', { name: 'Which exact reference should be preserved?' }).waitFor();
   await pending.locator('textarea').fill(customReference);
   await pending.getByRole('button', { name: 'Submit', exact: true }).click();
   await pending.waitFor({ state: 'hidden' });
+  assert.equal(await residentBar.evaluate((node, original) => node === original, residentNode), true, 'answer completion retains the same native bar');
+  assert.equal(await residentEditor.evaluate((node, original) => node === original, editorNode), true, 'answer completion retains the same draft editor');
+  assert.equal(await residentEditor.textContent(), draftBeforeQuestion, 'answer submission does not submit the ordinary message draft');
+  await residentEditor.fill('');
+  await residentNode.dispose();
+  await editorNode.dispose();
   const batch = replies.filter({ hasText: 'Asked 2 questions' });
   const batchSummary = batch.locator(':scope > summary');
   await batchSummary.waitFor({ state: 'attached' });
