@@ -8,6 +8,7 @@ import { chromium } from 'playwright-core';
 import { createProbe } from './helpers/probe.mjs';
 import { checkWindowDrag } from './helpers/window-drag.mjs';
 import { assertNativeQuestionReply, checkQuestionReplies } from './helpers/question-reply.mjs';
+import { checkFilePreview } from './helpers/file-preview.mjs';
 
 const directory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(directory, '../../..');
@@ -887,6 +888,7 @@ try {
     return [fontSize, lineHeight];
   };
   assert.deepEqual(await placeholder.evaluate(typography), ['13.5px', '24px']);
+  await checkFilePreview(page);
   await draft.fill('输入框部分的字体也是，codex的比较小，dsh很大');
   await draft.press('Shift+Enter');
   await page.keyboard.insertText('第二行输入文字');

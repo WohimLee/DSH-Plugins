@@ -17,6 +17,7 @@ import { registerZoom } from './appearance/zoom.js';
 import { installAppearance } from './appearance/install.js';
 import { messages } from './messages.js';
 import { QuestionReply } from './conversation/QuestionReply.js';
+import { LocalFilePreview } from './conversation/LocalFilePreview.js';
 import { registerRightPanels } from './panels/register.js';
 import { contribution } from '../remote.js';
 import { createDrafts } from './workspace/drafts.js';
@@ -51,6 +52,9 @@ function assemble(ctx: Context): void {
   const scheduledTasks = scheduledSource(ctx);
   registerRightPanels(ctx, tree, workspaceCommands(ctx, lifetime.signal), scheduledTasks);
   registerZoom(ctx);
+  ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left', id: 'dsh-workbench:local-file-preview', order: 100, locale: 'workbench',
+  }, LocalFilePreview));
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
     name: 'conversation.chat.node', key: 'question-reply', priority: -100, locale: 'workbench',
   }, QuestionReply));

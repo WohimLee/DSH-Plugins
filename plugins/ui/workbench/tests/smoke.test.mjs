@@ -27,6 +27,7 @@ test('Client factory preserves native slot owners; disposal restores native navi
     'shell.overlay': { kind: 'list', scope: 'root' },
     'conversation.session.header.utilities': { kind: 'list', scope: 'session' },
     'conversation.chat.node': { kind: 'keyed', scope: 'session' },
+    'conversation.input.left': { kind: 'list', scope: 'session' },
     'conversation.hero.frame': { kind: 'hoc', scope: 'root' },
     'sidebar.right.pane.tab': { kind: 'keyed', scope: 'session' },
     'sidebar.right.tab.guide': { kind: 'chain', scope: 'session' },
@@ -83,12 +84,13 @@ test('Client factory preserves native slot owners; disposal restores native navi
     assert.notEqual(core.entriesOfSlot('sidebar.workspaces')[0].component, NativeWorkspace);
     assert.notEqual(core.entriesOfSlot('sidebar.brand.name')[0].component, NativeBrand);
     assert.equal(core.entriesOfSlot('shell.overlay').length, 1);
+    assert.equal(core.entriesOfSlot('conversation.input.left')[0].options.id, 'dsh-workbench:local-file-preview');
     assert.notEqual(core.entriesOfSlot('conversation.chat.user.images')[0].component, NativeUserImages);
     assert.equal(typeof chatEntry('question-reply'), 'function');
     assert.notEqual(chatEntry('question-reply'), NativeReply);
     assert.equal(chatEntry('tool-call'), NativeTool);
   } finally { for (const off of cleanups.reverse()) await off(); }
-  for (const slot of ['shell.overlay', 'sidebar.session.action', 'conversation.session.header.utilities', 'conversation.hero.frame', 'sidebar.right.tab.guide', 'sidebar.right.pane.tab.title']) {
+  for (const slot of ['shell.overlay', 'sidebar.session.action', 'conversation.session.header.utilities', 'conversation.hero.frame', 'sidebar.right.tab.guide', 'sidebar.right.pane.tab.title', 'conversation.input.left']) {
     assert.equal(core.entriesOfSlot(slot).length, 0);
   }
   assert.equal(core.entriesOfSlot('sidebar.brand.name')[0].component, NativeBrand);
