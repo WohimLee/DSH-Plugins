@@ -11,6 +11,7 @@ import { HeaderControls } from './HeaderControls.js';
 import { createSummaryUi, type SummaryUi } from './summary-state.js';
 
 import { AgentRecord, SubagentsTab, agentsKind, type Refresh } from './Subagents.js';
+import { SidebarNotice, type createSidebarNotice } from '../workspace/SidebarNotice.js';
 import type { TreeStore } from '../workspace/store.js';
 import type { SessionId, WorkspaceCommands } from '../workspace/commands.js';
 
@@ -19,11 +20,19 @@ const scheduleTaskKind = 'scheduleTask';
 const scheduleTaskKey = '@deepseek-ai/dsh-client-ui-schedule/task';
 function GuideTitle({ t }: PropsLocale<'workbench'>) { return <span>{t('newTab')}</span>; }
 
-function SummaryFrame({ children, hero, ui }: { children: ReactNode; hero: boolean; ui: SummaryUi }) {
+type NoticeStore = ReturnType<typeof createSidebarNotice>;
+
+function SummaryFrame({ children, hero, ui, notice, close, t }: PropsLocale<'workbench'> & {
+  children: ReactNode; hero: boolean; ui: SummaryUi;
+  notice: ReturnType<NoticeStore['source']['getSnapshot']>; close: () => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => !hero && ref.current ? ui.addFrame(ref.current) : undefined, [hero, ui]);
-  // Keep the host's scroll body and composer in the same React tree when the Hero ends.
-  return <div ref={ref} data-workbench-summary-frame>{children}</div>;
+  // Keep one stable host scroll/seat tree across Hero and notice changes.
+  return <>
+    <div ref={ref} data-workbench-summary-frame>{children}</div>
+    {notice && <SidebarNotice notice={notice} close={close} t={t} />}
+  </>;
 }
 
 // Native ui-schedule exports this page at runtime; Workbench does not depend on loading that plugin.
@@ -31,7 +40,7 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap { scheduleTask: { sessionId: SessionId; id: ScheduledTask['id'] } }
 }
 
-export function registerRightPanels(ctx: Context, tree: TreeStore, commands: WorkspaceCommands, scheduledTasks: HostObservable<ScheduledTasks>): void {
+export function registerRightPanels(ctx: Context, tree: TreeStore, commands: WorkspaceCommands, scheduledTasks: HostObservable<ScheduledTasks>, notice: NoticeStore): void {
   const registry = ctx.sidebarRightTabs;
   const refresh: Refresh = id => ctx.sessions.refreshProjections(id);
   ctx.effect(() => registry.register({ id: agentsKind, kind: agentsKind, title: () => ctx.locale.bind('workbench')('agents') }));
@@ -79,8 +88,10 @@ export function registerRightPanels(ctx: Context, tree: TreeStore, commands: Wor
   };
   const summaryUi = createSummaryUi(ctx);
   ctx.slots.inject('conversation.hero.frame', () => ctx.slots.register({
-    name: 'conversation.hero.frame', id: 'dsh-workbench:summary-layout',
-  }, ({ children, hero }) => <SummaryFrame hero={hero} ui={summaryUi}>{children}</SummaryFrame>));
+    name: 'conversation.hero.frame', id: 'dsh-workbench:summary-layout', locale: 'workbench',
+    inject: () => ({ hooks: { notice: notice.source } }),
+  }, ({ children, hero, t, useNotice }) =>
+    <SummaryFrame hero={hero} ui={summaryUi} notice={useNotice(current => current)} close={notice.show} t={t}>{children}</SummaryFrame>));
   ctx.slots.inject(header, () => ctx.slots.register({
     name: header, id: 'dsh-workbench:header', order: -6, locale: 'workbench',
     inject: () => ({

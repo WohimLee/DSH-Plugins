@@ -1,3 +1,5 @@
+import { noticeFadeMs } from '../workspace/SidebarNotice.js';
+
 export const workspaceStyles = `
 .wb-tree {
   --wb-session-tail-size: 25px;
@@ -200,7 +202,7 @@ export const workspaceStyles = `
     & .wb-session-tail > .wb-tree-action:not([data-pinned]) { opacity: 0; pointer-events: none; }
   }
   .wb-tree-row[data-wb-kind="session"]:is(:hover, :has(:focus-visible)) .wb-session-tail {
-    & > :is(.wb-status-scheduled, .wb-status-unread) { display: none; }
+    & > :is(.wb-status-scheduled, .wb-status-unread, .wb-status-pending[data-pending-interaction="question"]) { display: none; }
     /* Keep the status available to assistive technology without covering the pin. */
     & > .wb-status-running { opacity: 0; pointer-events: none; }
   }
@@ -247,10 +249,19 @@ export const workspaceStyles = `
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-state-warn-tertiary);
 }
+.wb-status-pending[data-pending-interaction="question"] {
+  color: light-dark(#215fa9, var(--wb-unread-blue));
+  background: light-dark(color-mix(in srgb, var(--wb-unread-blue) 12%, transparent),
+    color-mix(in srgb, var(--wb-unread-blue) 5%, transparent));
+}
 .wb-status-pending > svg { flex: none; }
 .wb-status-pending > span { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wb-tree-row[data-wb-kind="session"] .wb-status-pending { pointer-events: auto; }
 @media (hover: hover) {
+  .wb-tree-row[data-wb-kind="session"][data-pending="question"]:is(:hover, :has(:focus-visible)) .wb-session-tail[data-actions] {
+    grid-template-columns: [menu] var(--wb-tail-col) [primary] var(--wb-tail-col);
+    max-inline-size: none;
+  }
   .wb-tree-row[data-wb-kind="session"]:not(:hover, :has(:focus-visible)) .wb-session-tail[data-pending][data-actions] {
     grid-template-columns: [pending] minmax(0, max-content) [menu] 0 [primary] 0;
     column-gap: 0;
@@ -275,26 +286,35 @@ export const workspaceStyles = `
 }
 @keyframes wb-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .wb-status-running { animation: none; } }
-.wb-status-unread { flex: none; inline-size: 6px; block-size: 6px; border-radius: 50%; background: #4c95f6; }
+.wb-status-unread { flex: none; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--wb-unread-blue); }
 .wb-tree-error { margin: 4px 6px; font-size: 12px; }
-.wb-sidebar-notice {
-  position: fixed;
-  z-index: 1001;
-  inset-inline-end: 16px;
-  inset-block-end: 16px;
+/* The frame slot is shared with embedded records. Only the main conversation
+   shows a notice, as its own row below the complete native composer seat. */
+.wb-sidebar-notice { display: none; }
+[data-slot="main.conversation"] > [data-phase] > [data-conversation-content] > [data-slot="conversation.hero.frame"] .wb-sidebar-notice,
+.wb-sidebar-notice[data-scheduled-notice] {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  align-self: end;
+  margin: 0 8px 8px;
   box-sizing: border-box;
-  max-inline-size: min(360px, calc(100vw - 32px));
+  inline-size: min(var(--wb-summary-width), calc(100% - 16px), calc(100vw - 32px));
   display: flex;
   align-items: start;
-  gap: 12px;
-  padding: 10px 10px 10px 14px;
-  border: 1px solid var(--dsw-alias-border-primary, #8884);
-  border-radius: 10px;
-  background: var(--dsw-specific-input-major, Canvas);
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--wb-seam);
+  border-radius: 12px;
+  background: var(--wb-summary-fill);
   color: var(--dsw-alias-label-primary, CanvasText);
-  box-shadow: 0 6px 20px #0003;
   font: 13px/20px var(--wb-nav-font, system-ui);
+  -webkit-app-region: no-drag;
+  transition: opacity ${noticeFadeMs}ms ease-out;
 }
+.wb-sidebar-notice[data-scheduled-notice] { position: fixed; inset: auto 0 0 auto; z-index: 80; }
+.wb-sidebar-notice[data-fading] { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .wb-sidebar-notice { transition: none !important; } }
 .wb-sidebar-notice p { margin: 0; min-inline-size: 0; overflow-wrap: anywhere; }
 .wb-sidebar-notice button {
   flex: none;

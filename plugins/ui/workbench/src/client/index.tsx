@@ -24,6 +24,7 @@ import { createDrafts } from './workspace/drafts.js';
 import { workspaceCommands } from './workspace/commands.js';
 import { SectionAction } from './workspace/SectionAction.js';
 import { WorkspaceTree } from './workspace/WorkspaceTree.js';
+import { createSidebarNotice } from './workspace/SidebarNotice.js';
 import { createTreeStore } from './workspace/store.js';
 import { createViewToggle, registerWorkspaceView } from './workspace/view.js';
 
@@ -50,7 +51,8 @@ function assemble(ctx: Context): void {
   const tree = createTreeStore(ctx);
   const activity = createViewToggle();
   const scheduledTasks = scheduledSource(ctx);
-  registerRightPanels(ctx, tree, workspaceCommands(ctx, lifetime.signal), scheduledTasks);
+  const notice = createSidebarNotice(ctx);
+  registerRightPanels(ctx, tree, workspaceCommands(ctx, lifetime.signal), scheduledTasks, notice);
   registerZoom(ctx);
   ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
     name: 'conversation.input.left', id: 'dsh-workbench:local-file-preview', order: 100, locale: 'workbench',
@@ -75,7 +77,8 @@ function assemble(ctx: Context): void {
       },
       nativeScheduleText: ctx.locale.bind('schedule.manager'),
       scheduleAction: scheduleAction(ctx),
-      hooks: { panels, scheduledTasks },
+      setNotice: notice.show,
+      hooks: { panels, scheduledTasks, notice: notice.source },
     }),
   }, ActivityBar));
   const view = registerWorkspaceView(ctx, () => ctx.slots.register({
@@ -85,6 +88,7 @@ function assemble(ctx: Context): void {
       openSession: ctx.uiWorkspace.openSession.bind(ctx.uiWorkspace),
       commands: workspaceCommands(ctx, lifetime.signal),
       drafts,
+      setNotice: notice.show,
       async setPinned(id: Parameters<typeof ctx.workspaces.pinSession>[0], pin: boolean) {
         if (pin) await ctx.workspaces.pinSession(id);
         else await ctx.workspaces.unpinSession(id);

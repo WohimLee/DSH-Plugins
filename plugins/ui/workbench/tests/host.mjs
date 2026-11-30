@@ -346,18 +346,46 @@ try {
   await page.mouse.up();
   await page.mouse.move(1200, 400);
   await scheduledMark(alpha).waitFor();
-  const alphaTop = (await alpha.boundingBox()).y;
+  const mainConversation = page.locator('[data-slot="main.conversation"]');
+  const mainSeat = mainConversation.locator('[data-composer-seat]');
+  const noticeSelector = '[data-slot="main.conversation"] [data-workbench-sidebar-notice]';
+  const sidebarNotice = page.locator(noticeSelector);
+  const assertSidebarNotice = async (row, baseline, role, text) => {
+    try {
+      await sidebarNotice.getByRole(role).getByText(text, { exact: true }).waitFor({ timeout: 4000 });
+    } catch (cause) {
+      const mounts = await page.locator('[data-workbench-sidebar-notice]').evaluateAll(notices => notices.map(notice => {
+        const ancestors = [];
+        for (let node = notice; node && ancestors.length < 12; node = node.parentElement) {
+          ancestors.push({ tag: node.localName, slot: node.getAttribute('data-slot'), phase: node.getAttribute('data-phase'),
+            content: node.hasAttribute('data-conversation-content'), display: getComputedStyle(node).display });
+        }
+        return { text: notice.textContent, ancestors };
+      }));
+      throw new Error(`Expected a visible ${role} in the main conversation: ${text}; mounts=${JSON.stringify(mounts)}`, { cause });
+    }
+    await mainSeat.waitFor();
+    const [notice, seat] = await Promise.all([sidebarNotice.boundingBox(), mainSeat.boundingBox()]);
+    assert.ok(notice && seat, 'the conversation notice and whole composer seat are visible');
+    assert.equal(notice.width, 300, 'feedback uses the standard Summary width in CSS pixels');
+    assert.ok(notice.y >= seat.y + seat.height,
+      `feedback must sit below the whole composer seat without intersecting it: ${JSON.stringify({ notice, seat })}`);
+    assert.equal(await tree.getByText(text, { exact: true }).count(), 0);
+    assert.deepEqual(await row.boundingBox(), baseline, 'feedback does not move or resize the sidebar row');
+  };
+  await beta.getByRole('button', { name: 'Workbench beta', exact: true }).click();
+  await mainSeat.waitFor();
+  await alpha.scrollIntoViewIfNeeded();
+  const alphaBeforeNotice = await alpha.boundingBox();
   await alpha.click({ button: 'right' });
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('menuitem', { name: 'Permanently delete', exact: true }).click();
-  const sidebarNotice = page.locator('[data-workbench-sidebar-notice]');
   const deleteFailure = 'Could not delete this session. Check that it has finished and try again.';
-  await sidebarNotice.getByRole('alert').getByText(deleteFailure).waitFor();
-  assert.equal(await tree.getByText(deleteFailure).count(), 0);
-  assert.equal((await alpha.boundingBox()).y, alphaTop, 'feedback does not move the session list');
-  if (process.env.DSH_TEST_ARTIFACTS) await sidebarNotice.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'sidebar-delete-notice.png') });
+  await assertSidebarNotice(alpha, alphaBeforeNotice, 'alert', deleteFailure);
+  await saveFolderScreenshot(sidebarNotice, 'sidebar-delete-notice');
   await sidebarNotice.getByRole('button', { name: 'Close', exact: true }).click();
-  await sidebarNotice.waitFor({ state: 'detached' });
+  await sidebarNotice.waitFor({ state: 'detached', timeout: 1000 });
+  assert.deepEqual(await alpha.boundingBox(), alphaBeforeNotice, 'manual close leaves the sidebar row unchanged');
   await recordMessage('schedule-clock-fixture', 'pause');
   await scheduledMark(alpha).waitFor({ state: 'detached' });
   await recordMessage('schedule-clock-fixture', 'resume');
@@ -1391,7 +1419,27 @@ try {
       'pending interaction replaces the ordinary row status');
     return mark;
   }
-  async function exercisePendingInteraction(row, sessionTitle, kind, { openFromActivity = false } = {}) {
+  async function unreadColors(row) {
+    const dot = row.getByRole('img', { name: 'Unread', exact: true });
+    const colors = {};
+    try {
+      for (const theme of questionThemes) {
+        await setQuestionTheme(theme);
+        await dot.waitFor();
+        colors[theme] = (await dot.evaluate(questionPalette)).fill;
+      }
+    } finally {
+      await setQuestionTheme('dark');
+    }
+    return colors;
+  }
+  const blueHue = ([r, g, b]) => {
+    assert.ok(b > g && g > r, `expected a blue accent, got ${[r, g, b]}`);
+    return 60 * (4 + (r - g) / (b - r));
+  };
+  async function exercisePendingInteraction(row, sessionTitle, kind, {
+    openFromActivity = false, unread, surface = 'project',
+  } = {}) {
     const id = (await row.getAttribute('data-row-key')).slice('session:'.length);
     const rowTitle = row.getByRole('button', { name: sessionTitle, exact: true });
     const rowMenu = row.getByRole('button', { name: 'Session menu', exact: true });
@@ -1408,22 +1456,69 @@ try {
     assert.equal(await tree.evaluate(el => el.scrollWidth), await tree.evaluate(el => el.clientWidth),
       'pending status does not introduce a horizontal scrollbar');
     await card.waitFor({ state: 'hidden' });
-    const assertActions = async () => {
+    const assertQuestionVisible = async (badge, state) => {
+      await badge.waitFor();
+      assert.equal(await badge.evaluate(el => getComputedStyle(el).opacity), '1', `${state}: Needs input is visible`);
+    };
+    const restingQuestion = kind === 'question' ? await mark.boundingBox() : undefined;
+    if (kind === 'question') {
+      try {
+        for (const theme of questionThemes) {
+          await setQuestionTheme(theme);
+          await assertQuestionVisible(mark, `${surface}/${theme}`);
+          const { text: foreground, fill, surface: background } = await mark.evaluate(questionPalette);
+          const unreadHue = blueHue(unread[theme]);
+          if (theme === 'dark') assert.deepEqual(foreground, unread[theme], `${surface}: dark Needs input matches the unread dot`);
+          for (const [part, color] of [['fill', fill], ['text', foreground]]) {
+            assert.ok(Math.abs(blueHue(color) - unreadHue) <= 6,
+              `${surface}/${theme}: Needs input ${part} uses the unread blue hue`);
+          }
+          const contrast = questionContrast(foreground, background);
+          assert.ok(contrast >= 4.5,
+            `${surface}/${theme}: Needs input has ${contrast.toFixed(2)}:1 text contrast on its rendered background`);
+          await saveFolderScreenshot(row, `pending-question-${surface}-${theme}`);
+        }
+      } finally {
+        await setQuestionTheme('dark');
+      }
+    }
+    const assertQuestionRestored = async state => {
+      await assertQuestionVisible(mark, state);
+      const { width, height, x } = await mark.boundingBox();
+      assert.deepEqual({ width, height, x }, { width: restingQuestion.width, height: restingQuestion.height, x: restingQuestion.x },
+        `${state}: Needs input returns to the same slot and size`);
+    };
+    const assertActions = async state => {
       const [menu, pin] = await actionBoxes(row);
       for (const [actual, expected, label] of [[menu, baselineActions[0], 'menu'], [pin, baselineActions[1], 'pin']]) {
         assertSameColumn(actual, expected, `${kind} ${label} action`);
         assert.deepEqual([actual.width, actual.height], [expected.width, expected.height], `${kind} ${label} hitbox`);
       }
-      const capsule = await mark.boundingBox();
-      assert.equal(await mark.evaluate(el => getComputedStyle(el).opacity), '1');
-      assert.ok(capsule.x + capsule.width <= menu.x && menu.x + menu.width <= pin.x,
-        'the pending label stays visible to the left of the menu and pin without overlapping');
-      const titleBox = await titleBounds(row);
-      assert.ok(titleBox.x + titleBox.width <= capsule.x, 'the title does not cover the pending label');
+      if (kind === 'question') {
+        assert.ok(!await mark.isVisible() || await mark.evaluate(el => getComputedStyle(el).opacity === '0'),
+          `${surface}/${state}: Needs input yields to the row actions`);
+        assert.equal(await rowTitle.getAttribute('aria-description'), nativeInteraction.question.label,
+          'concealing the badge does not remove the accessible status');
+        const titleBox = await titleBounds(row);
+        assert.ok(titleBox.x + titleBox.width <= menu.x && menu.x + menu.width <= pin.x,
+          'title, menu and pin do not overlap');
+      } else {
+        const capsule = await mark.boundingBox();
+        assert.equal(await mark.evaluate(el => getComputedStyle(el).opacity), '1');
+        assert.ok(capsule.x + capsule.width <= menu.x && menu.x + menu.width <= pin.x,
+          'the pending label stays visible to the left of the menu and pin without overlapping');
+        const titleBox = await titleBounds(row);
+        assert.ok(titleBox.x + titleBox.width <= capsule.x, 'the title does not cover the pending label');
+      }
     };
     await row.hover();
-    await assertActions();
-    await saveFolderScreenshot(row, `pending-${kind}-hover`);
+    await assertActions('hover');
+    await saveFolderScreenshot(row, kind === 'question' ? `pending-question-${surface}-hover` : `pending-${kind}-hover`);
+    if (kind === 'question') {
+      await page.mouse.move(900, 200);
+      await assertQuestionRestored(`${surface}/pointer left`);
+      await row.hover();
+    }
     if (kind === 'approval') {
       await page.emulateMedia({ colorScheme: 'light' });
       try {
@@ -1448,18 +1543,35 @@ try {
     await page.keyboard.press('Escape');
     await page.mouse.move(900, 200);
     await rowTitle.focus();
+    if (kind === 'question') {
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
+      assert.ok(await rowTitle.evaluate(el => el.matches(':focus-visible')), 'keyboard focus returns to the row title');
+      await assertActions('title focus');
+    }
     await page.keyboard.press('Tab');
     assert.ok(await rowMenu.evaluate(el => el === document.activeElement), 'Tab advances from title to menu');
     await page.keyboard.press('Tab');
     assert.ok(await rowPin.evaluate(el => el === document.activeElement), 'Tab advances from menu to pin');
-    await assertActions();
+    await assertActions('action focus');
     await rowPin.blur();
+    if (kind === 'question') await assertQuestionRestored(`${surface}/focus left`);
 
     await bell.click();
     const activityMark = await assertPending(activityRow, kind);
     assert.equal(await activityRow.getAttribute('aria-description'), nativeInteraction[kind].label);
     await activityRow.hover();
     assert.equal(await activityMark.evaluate(el => getComputedStyle(el).opacity), '1');
+    if (kind === 'question') {
+      await assertQuestionVisible(activityMark, 'activity/hover');
+      await page.mouse.move(900, 200);
+      await activityRow.focus();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
+      assert.ok(await activityRow.evaluate(el => el.matches(':focus-visible')), 'activity row has keyboard focus');
+      await assertQuestionVisible(activityMark, 'activity/focus');
+      await activityRow.blur();
+    }
     assert.equal(await activityRow.locator('.wb-tree-action, .wb-session-tail button').count(), 0,
       'activity has no row-end actions');
     await saveFolderScreenshot(activityRow, `pending-${kind}-activity`);
@@ -1499,10 +1611,10 @@ try {
   await beta.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Mark as unread' }).click();
   await page.mouse.move(900, 200);
-  await beta.locator('.wb-status-unread').waitFor();
+  const betaUnreadColors = await unreadColors(beta);
   await recordMessage('running-fixture', 'running');
   await spinner.waitFor();
-  await exercisePendingInteraction(beta, 'Workbench beta', 'question');
+  await exercisePendingInteraction(beta, 'Workbench beta', 'question', { unread: betaUnreadColors });
   await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
   await spinner.waitFor();
   await recordMessage('running-fixture', 'idle');
@@ -2390,10 +2502,53 @@ try {
   await confirmDelete(archivedCold, true);
   await archivedCold.waitFor({ state: 'detached' });
   await assert.rejects(access(dirname(locations.cold)), { code: 'ENOENT' });
+  await live.scrollIntoViewIfNeeded();
+  const liveBeforeNotice = await live.boundingBox();
+  const deletePending = 'This session will be permanently deleted the next time DSH starts.';
+  // Observe in the browser: polling from Node can miss the short opacity transition.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(selector => {
+    window.deleteNoticeLifecycle = new Promise(resolve => {
+      let notice, shown, fading, interpolated = false;
+      const observer = new MutationObserver(() => {
+        if (!notice) {
+          notice = document.querySelector(selector);
+          if (!notice) return;
+          shown = performance.now();
+        }
+        if (!notice.isConnected) {
+          finish({ visibleMs: fading - shown, fadeMs: performance.now() - fading, interpolated });
+        } else if (fading === undefined && notice.hasAttribute('data-fading')) {
+          fading = performance.now();
+          const sampleOpacity = () => {
+            if (!notice.isConnected || interpolated) return;
+            const opacity = Number(getComputedStyle(notice).opacity);
+            interpolated = opacity > 0 && opacity < 1;
+            if (!interpolated) requestAnimationFrame(sampleOpacity);
+          };
+          requestAnimationFrame(sampleOpacity);
+        }
+      });
+      const finish = result => {
+        clearTimeout(timeout);
+        observer.disconnect();
+        resolve(result);
+      };
+      const timeout = setTimeout(() => finish({ error: 'the notice did not complete its lifecycle' }), 10000);
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-fading'] });
+    });
+  }, noticeSelector);
   await confirmDelete(live, true);
-  await sidebarNotice.getByRole('status').getByText('This session will be permanently deleted the next time DSH starts.', { exact: true }).waitFor();
-  await sidebarNotice.getByRole('button', { name: 'Close', exact: true }).click();
+  await assertSidebarNotice(live, liveBeforeNotice, 'status', deletePending);
+  assert.equal(await sidebarNotice.evaluate(el => getComputedStyle(el).opacity), '1', 'the queued notice starts fully visible');
+  const lifecycle = await page.evaluate(() => window.deleteNoticeLifecycle);
+  assert.equal(lifecycle.error, undefined);
+  assert.ok(lifecycle.visibleMs >= 4900 && lifecycle.visibleMs <= 5400,
+    `the notice waits about 5 s before fading: ${JSON.stringify(lifecycle)}`);
+  assert.ok(lifecycle.fadeMs > 0 && lifecycle.interpolated, 'the notice fades through partial opacity before removal');
   await sidebarNotice.waitFor({ state: 'detached' });
+  assert.deepEqual(await live.boundingBox(), liveBeforeNotice, 'automatic dismissal leaves the sidebar row unchanged');
+  console.log('PASS delete failure and queued-delete notices sit below the full composer seat at 300 CSS px, leave sidebar rows unchanged, and support close and timed fade.');
   await access(locations.live);
   const deletionPort = new URL(host.url).port;
   await host.stop();
@@ -2584,6 +2739,13 @@ try {
   assert.ok(Math.abs((await recentClock.boundingBox()).x - await titleRight() - clockGap) <= 0.5);
   assert.equal(await tree.evaluate(el => el.scrollWidth), await tree.evaluate(el => el.clientWidth));
   await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
+  await recentsRow.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as unread', exact: true }).click();
+  await page.mouse.move(900, 200);
+  const recentUnreadColors = await unreadColors(recentsRow);
+  await exercisePendingInteraction(recentsRow, mixedTitle, 'question', { unread: recentUnreadColors, surface: 'recents' });
+  await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
+  await recentClock.waitFor();
   await exercisePendingInteraction(recentsRow, mixedTitle, 'plan-review');
   await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
   await recentClock.waitFor();

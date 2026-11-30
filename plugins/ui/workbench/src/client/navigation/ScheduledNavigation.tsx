@@ -4,7 +4,7 @@ import type { GlobalStandardProps, PropsLocale } from '@deepseek-ai/dsh-client-u
 import { RowMenu, type MenuEntry, type MenuTarget } from '../workspace/RowMenu.js';
 import type { scheduleAction, ScheduledAction, ScheduledActionFailure } from './scheduled-actions.js';
 import { Glyph } from '../workspace/Glyph.js';
-import { SidebarNotice } from '../workspace/SidebarNotice.js';
+import type { createSidebarNotice } from '../workspace/SidebarNotice.js';
 import type {} from '../messages.js';
 import type { ScheduledTask, ScheduledTasks } from './scheduled-source.js';
 import {
@@ -15,6 +15,7 @@ type Props = PropsLocale<'workbench'> & Pick<GlobalStandardProps, 'useRemoteAcce
   useScheduledTasks<T>(selector: (tasks: ScheduledTasks) => T): T;
   nativeText: NativeScheduleText;
   scheduleAction: ReturnType<typeof scheduleAction>;
+  setNotice: ReturnType<typeof createSidebarNotice>['show'];
 };
 
 type TaskMenu = Omit<MenuTarget, 'entries'> & { taskId: ScheduledTask['id'] };
@@ -75,7 +76,7 @@ function nextRun(task: ScheduledTask, locale: string): string {
   return `${date} ${time}`;
 }
 
-export function ScheduledNavigation({ useScheduledTasks, useRemoteAccess, nativeText, scheduleAction, t }: Props) {
+export function ScheduledNavigation({ useScheduledTasks, useRemoteAccess, nativeText, scheduleAction, setNotice, t }: Props) {
   const title = t('scheduled');
   const active = t('active');
   const search = t('scheduledSearch');
@@ -127,9 +128,11 @@ export function ScheduledNavigation({ useScheduledTasks, useRemoteAccess, native
     pending.current = true;
     setBusy(true);
     setFailure(undefined);
+    setNotice();
     try {
       const issue = await scheduleAction(action, task);
-      setFailure(issue);
+      if (action === 'delete') setFailure(issue);
+      else setNotice(issue);
       if (action === 'delete' && !issue) setConfirmation(undefined);
     } finally {
       pending.current = false;
@@ -184,7 +187,6 @@ export function ScheduledNavigation({ useScheduledTasks, useRemoteAccess, native
     <div className="wb-scheduled-title">{title}</div>
     <button type="button" className="wb-scheduled-new" data-workbench-scheduled-new
       onClick={() => act(page => createNativeTask(page, nativeText))}><Glyph icon="add" />{t('scheduledNewTask')}</button>
-    {failure && !confirmation && <SidebarNotice message={t(failure)} closeLabel={t('close')} onClose={() => setFailure(undefined)} />}
     <div className="wb-scheduled-group" data-workbench-scheduled-group="active">
       <div className="wb-scheduled-group-title">{active}</div>
       {activeTasks}

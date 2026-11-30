@@ -11,6 +11,39 @@ import { forgeConnectionSource, observeLocalChanges } from '../lib/client/panels
 import { scheduleFrequency, summaryScheduledTasks, taskNextRunAt } from '../lib/client/panels/scheduled.js';
 import { messages } from '../lib/client/messages.js';
 import { pendingLabel, visiblePendingKind } from '../lib/client/workspace/SessionTail.js';
+import { createSidebarNotice, noticeFadeMs } from '../lib/client/workspace/SidebarNotice.js';
+
+test('sidebar notices restart the five-second dwell and cancel on disposal', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const oldWindow = globalThis.window;
+  let reduced = false;
+  globalThis.window = { matchMedia: () => ({ matches: reduced }) };
+  try {
+    let dispose;
+    const { show, source } = createSidebarNotice({ effect(fn) { dispose = fn(); } });
+    show('deletePending');
+    t.mock.timers.tick(4000);
+    show('deletePending');
+    t.mock.timers.tick(4999);
+    assert.deepEqual(source.getSnapshot(), { key: 'deletePending', fading: false });
+    t.mock.timers.tick(1);
+    assert.equal(source.getSnapshot()?.fading, true);
+    t.mock.timers.tick(noticeFadeMs);
+    assert.equal(source.getSnapshot(), undefined);
+    reduced = true;
+    show('deleteFailed');
+    t.mock.timers.tick(5000);
+    assert.equal(source.getSnapshot(), undefined);
+    show('deleteFailed');
+    dispose();
+    t.mock.timers.tick(6000);
+    assert.deepEqual(source.getSnapshot(), { key: 'deleteFailed', fading: false });
+    show('pinFailed');
+    assert.equal(source.getSnapshot()?.key, 'deleteFailed');
+  } finally {
+    if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
+  }
+});
 
 test('pending labels use only supported host kinds and are suppressed while open', () => {
   for (const [kind, en, zh] of [
@@ -126,6 +159,7 @@ function activityProps({ selected = null } = {}) {
   return {
     usePanels: selector => selector([{ id: 'plugins', label: '插件管理', order: 0 }, { id: 'third-party', label: 'Third party', order: 10 }]),
     usePanelInfo: selector => selector({ activePanelId: selected }),
+    useNotice: selector => selector(undefined),
     selectPanel() {},
     renderFactorySlot(name, props) {
       assert.equal(name, 'sidebar.panel.icon');

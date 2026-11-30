@@ -20,7 +20,7 @@ import { InlineName } from './InlineName.js';
 import { RenameSessionDialog } from './RenameSessionDialog.js';
 import { RemoveProjectDialog } from './RemoveProjectDialog.js';
 import { RowMenu } from './RowMenu.js';
-import { SidebarNotice } from './SidebarNotice.js';
+import type { createSidebarNotice } from './SidebarNotice.js';
 import type { MenuEntry, MenuTarget } from './RowMenu.js';
 import type { Draft, Drafts } from './drafts.js';
 import type { WorkspaceCommands } from './commands.js';
@@ -36,6 +36,7 @@ type Actions = {
   openSession: (session: SessionId) => void;
   commands: WorkspaceCommands;
   drafts: Drafts;
+  setNotice: ReturnType<typeof createSidebarNotice>['show'];
   setPinned: (session: SessionId, pin: boolean) => Promise<void>;
   hooks: { tree: HostObservable<TreeState>; draft: Drafts; activity: HostObservable<boolean>; scheduledTasks: HostObservable<ScheduledTasks> };
 };
@@ -106,7 +107,7 @@ function SessionItem({ session, status, selected, depth, pinned, busy, unread, s
 }
 
 export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree, useSessions, useWorkspaces,
-  usePanelInfo, useActivity, useSessionStatus, useScheduledTasks, useRemoteAccess, openSession, commands, drafts, useDraft, setPinned, useSessionAccess, updateTree, t }: WorkspaceTreeProps) {
+  usePanelInfo, useActivity, useSessionStatus, useScheduledTasks, useRemoteAccess, openSession, commands, drafts, useDraft, setPinned, setNotice, useSessionAccess, updateTree, t }: WorkspaceTreeProps) {
   const tree = useTree(state => state);
   const activityOpen = useActivity(value => value);
   const tasks = useScheduledTasks(value => value);
@@ -133,7 +134,6 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
   const canRemoveWorkspace = useRemoteAccess('workspace/delete');
   const { bindScrollerRef } = useSectionScroller();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const [notice, setNotice] = useState<'saveFailed' | 'pinFailed' | 'invalidMove' | 'actionFailed' | 'deleteFailed' | 'deletePending'>();
   const deleting = useRef(new Set<SessionId>());
   const recentsButton = useRef<HTMLButtonElement>(null);
   const [pinning, setPinning] = useState<string>();
@@ -465,8 +465,6 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
   }
   return <>{activityOpen && <ActivityList sessions={sessions} statuses={statuses} archived={archived} unread={tree.unread ?? []}
     active={onConversation ? active : undefined} projects={projectNames} scheduledSessions={scheduledSessions} open={openChat} preview={commands.replyPreview} t={t} />}
-    {notice && <SidebarNotice message={t(notice)} closeLabel={t('close')} info={notice === 'deletePending'}
-      onClose={() => setNotice(undefined)} />}
     <div hidden={activityOpen} ref={bindScrollerRef} className="wb-tree" aria-label={t('projects')} data-workbench-tree>
     {draft && nameSection(draft)}
     {tree.sections.map(section => {

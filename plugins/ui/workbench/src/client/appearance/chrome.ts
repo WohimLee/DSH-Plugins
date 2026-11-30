@@ -26,6 +26,8 @@ html[data-dsh-workbench] {
   --wb-sidebar-fill: light-dark(#f6f6f7, #202122);
   --wb-canvas: light-dark(#ffffff, #18191a);
   --wb-summary-fill: light-dark(#f7f7f8, #2b2c2e);
+  --wb-summary-width: 300px;
+  --wb-unread-blue: #4c95f6;
   --wb-seam: light-dark(#dddee2, #333537);
   --wb-frame-seam: light-dark(#dcdde0, #353739);
   --wb-selection: light-dark(#e5e6ea, #303236);

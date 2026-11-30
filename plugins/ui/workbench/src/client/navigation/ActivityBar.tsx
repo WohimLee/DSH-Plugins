@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { PanelMenu } from './PanelMenu.js';
 import { PluginsNavigation } from './PluginsNavigation.js';
 import { ScheduledNavigation } from './ScheduledNavigation.js';
+import { SidebarNotice, type createSidebarNotice } from '../workspace/SidebarNotice.js';
 import { installSidebarResize } from '../appearance/sidebar.js';
 import type { NativeScheduleText } from './scheduled-native.js';
 import type { ScheduledTasks } from './scheduled-source.js';
@@ -18,7 +19,8 @@ interface ActivityInjected {
   openPluginsList: () => boolean;
   nativeScheduleText: NativeScheduleText;
   scheduleAction: ReturnType<typeof scheduleAction>;
-  hooks: { panels: HostObservable<readonly PanelEntry[]>; scheduledTasks: HostObservable<ScheduledTasks> };
+  setNotice: ReturnType<typeof createSidebarNotice>['show'];
+  hooks: { panels: HostObservable<readonly PanelEntry[]>; scheduledTasks: HostObservable<ScheduledTasks>; notice: ReturnType<typeof createSidebarNotice>['source'] };
 }
 export type ActivityBarProps = PropsRuntime<'shell.overlay'> & PropsRenderFactories & PropsLocale<'workbench'> & InjectFace<ActivityInjected>;
 
@@ -30,7 +32,8 @@ function HomeIcon() {
 }
 
 export function ActivityBar({ usePanels, usePanelInfo, selectPanel, openPluginsList, renderFactorySlot, t,
-  useScheduledTasks, nativeScheduleText, scheduleAction, useRemoteAccess }: ActivityBarProps) {
+  useScheduledTasks, nativeScheduleText, scheduleAction, useRemoteAccess, useNotice, setNotice }: ActivityBarProps) {
+  const notice = useNotice(current => current);
   const rail = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const frame = rail.current?.closest<HTMLElement>('[data-slot="root"] > div');
@@ -62,6 +65,7 @@ export function ActivityBar({ usePanels, usePanelInfo, selectPanel, openPluginsL
       </div>
     </nav>
     {plugins && <PluginsNavigation label={plugins.label} openList={openPluginsList} t={t} />}
-    {scheduled && <ScheduledNavigation {...{ t, useScheduledTasks, scheduleAction, useRemoteAccess }} nativeText={nativeScheduleText} />}
+    {scheduled && <ScheduledNavigation {...{ t, useScheduledTasks, scheduleAction, useRemoteAccess, setNotice }} nativeText={nativeScheduleText} />}
+    {scheduled && notice && <SidebarNotice notice={notice} close={setNotice} t={t} scheduled />}
   </>;
 }

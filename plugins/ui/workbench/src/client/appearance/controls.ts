@@ -75,7 +75,7 @@ html[data-dsh-workbench] [data-window-drag]:has([data-workbench-brand]) { height
 .wb-pinned-summary {
   position: absolute; z-index: 5; inset: calc(100% + 8px) 0 auto auto;
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px;
-  inline-size: min(300px, calc(100vw - 32px));
+  inline-size: min(var(--wb-summary-width), calc(100vw - 32px));
   max-block-size: min(70vh, 600px); box-sizing: border-box; overflow: hidden auto; padding: 12px 16px;
   font-size: 13px; line-height: 18px;
   color: var(--dsw-alias-label-primary, #eee); background: var(--wb-summary-fill);
