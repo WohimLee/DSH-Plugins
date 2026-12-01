@@ -1,6 +1,8 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import { Glyph } from '../workspace/Glyph.js';
+import { languageForPath } from '@deepseek-ai/dsh-client-ui-primitives';
+import { useCompactHunkSyntax, compactSyntaxAt, type CompactHunkSyntax } from './compact-syntax.js';
 import type { SessionId } from '../workspace/commands.js';
 import { compactChangesStyles } from '../appearance/compact-changes.js';
 import {
@@ -21,16 +23,22 @@ function Counts({ files }: { files: readonly CompactFile[] }) {
   const totals = compactTotals(files);
   return <span className="wb-compact-counts"><b>+{totals.added}</b> <em>−{totals.deleted}</em></span>;
 }
-function lineCells(line: CompactLine | undefined, side?: 'old' | 'next') {
+function syntaxCode(line: CompactLine | undefined, syntax: CompactHunkSyntax, language?: string, side?: 'old' | 'next') {
+  const spans = compactSyntaxAt(syntax, line, side);
+  return <code data-wb-syntax="" data-language={language}>{spans?.map((span, index) => <span key={index} style={span.style}>{span.text}</span>) ?? line?.text ?? '\u00a0'}</code>;
+}
+function lineCells(line: CompactLine | undefined, syntax: CompactHunkSyntax, language?: string, side?: 'old' | 'next') {
   return <>
     {side ? <td className="wb-compact-number">{line?.[side]}</td> : <>
       <td className="wb-compact-number" data-old={line?.old} data-next={line?.next} title={`${line?.old ?? '—'} → ${line?.next ?? '—'}`}>{line?.next ?? line?.old}</td>
     </>}
     <td className="wb-compact-sign" aria-hidden="true">{line?.kind === 'added' ? '+' : line?.kind === 'deleted' ? '−' : ''}</td>
-    <td className="wb-compact-code"><code>{line?.text || '\u00a0'}</code></td>
+    <td className="wb-compact-code">{syntaxCode(line, syntax, language, side)}</td>
   </>;
 }
-function Hunk({ hunk, split, wrap, t }: { hunk: CompactHunk; split: boolean; wrap: boolean; t: Translate }) {
+function Hunk({ path, hunk, split, wrap, t }: { path: string; hunk: CompactHunk; split: boolean; wrap: boolean; t: Translate }) {
+  const syntax = useCompactHunkSyntax(path, hunk);
+  const language = languageForPath(path);
   const lines = useMemo(() => compactLines(hunk), [hunk]);
   const pairs = useMemo(() => split ? compactPairs(lines) : [], [lines, split]);
   return <>
@@ -41,13 +49,13 @@ function Hunk({ hunk, split, wrap, t }: { hunk: CompactHunk; split: boolean; wra
         : <tr key={index}>
           <td className="wb-compact-number" data-line={pair.left?.kind}>{pair.left?.old}</td>
           <td className="wb-compact-sign" data-line={pair.left?.kind} aria-hidden="true">{pair.left?.kind === 'deleted' ? '−' : ''}</td>
-          <td className="wb-compact-code" data-line={pair.left?.kind}><code>{pair.left?.text || '\u00a0'}</code></td>
+          <td className="wb-compact-code" data-line={pair.left?.kind}>{syntaxCode(pair.left, syntax, language, 'old')}</td>
           <td className="wb-compact-number" data-line={pair.right?.kind}>{pair.right?.next}</td>
           <td className="wb-compact-sign" data-line={pair.right?.kind} aria-hidden="true">{pair.right?.kind === 'added' ? '+' : ''}</td>
-          <td className="wb-compact-code" data-line={pair.right?.kind}><code>{pair.right?.text || '\u00a0'}</code></td>
+          <td className="wb-compact-code" data-line={pair.right?.kind}>{syntaxCode(pair.right, syntax, language, 'next')}</td>
         </tr>) : lines.map((line, index) => line.kind === 'note'
           ? <tr key={index}><td colSpan={3} className="wb-compact-hunk">{line.text}</td></tr>
-          : <tr key={index} data-line={line.kind}>{lineCells(line)}</tr>)}
+          : <tr key={index} data-line={line.kind}>{lineCells(line, syntax, language)}</tr>)}
       </tbody></table>
     </div>
   </>;
@@ -64,7 +72,7 @@ const FileDiff = memo(function FileDiff({ file, split, wrap, viewed, mark, openN
     <header>
       <button type="button" className="wb-compact-file-toggle" aria-expanded={expanded} aria-controls={bodyId}
         onClick={() => setExpanded(value => !value)} title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}>
-        <span className="wb-compact-status" data-status={file.status} aria-hidden="true">{file.status === 'modified' ? 'M' : file.status === 'added' ? 'A' : file.status === 'deleted' ? 'D' : 'R'}</span>
+        <span className="wb-compact-status" data-status={file.status} aria-hidden="true">{file.status === 'modified' ? 'M↓' : file.status === 'added' ? 'A' : file.status === 'deleted' ? 'D' : 'R'}</span>
         <svg className="wb-compact-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d={expanded ? 'm4 6 4 4 4-4' : 'm6 4 4 4-4 4'} /></svg>
         <span className="wb-compact-path"><span className="wb-compact-directory">{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</span>{file.path.slice(file.path.lastIndexOf('/') + 1)}{file.previousPath && <small>← {file.previousPath}</small>}</span>
       </button>
@@ -85,7 +93,7 @@ const FileDiff = memo(function FileDiff({ file, split, wrap, viewed, mark, openN
           const gap = Math.max(0, Math.min(hunk.oldStart - (previous ? previous.oldStart + previous.oldLines : 1),
             hunk.newStart - (previous ? previous.newStart + previous.newLines : 1)));
           return <div key={index}>{gap > 0 && <div className="wb-compact-gap">⋯ {t('compactChangesContextGap')} · {gap}</div>}
-            <Hunk hunk={hunk} split={split} wrap={wrap} t={t} /></div>;
+            <Hunk path={file.path} hunk={hunk} split={split} wrap={wrap} t={t} /></div>;
         })}
     </div>
   </section>;
@@ -173,7 +181,7 @@ function Preview({ sessionId, root, branch, diff, scope, t, openNative, nativeAv
   const comparison = scope.kind === 'branch' ? `${branch ?? 'HEAD'} → ${diff.base ?? '—'}${scope.commits ? ` · ${scope.commits.from.slice(0, 8)}` : ''}`
     : `${t(scopeLabels[scope.kind])} → ${scope.kind === 'unstaged' ? 'Index' : 'HEAD'}`;
   return <>
-    <div className="wb-compact-filebar">
+    {windowed.large && <div className="wb-compact-filebar">
       <button type="button" aria-label={t('compactChangesPreviousFile')} disabled={!files.length || windowed.selected === 0}
         onClick={() => selectFile(files[windowed.selected - 1].path)}>‹</button>
       <select aria-label={t('compactChangesAllFiles')} value={files[windowed.selected]?.path ?? ''} onChange={event => selectFile(event.target.value)}>
@@ -183,7 +191,7 @@ function Preview({ sessionId, root, branch, diff, scope, t, openNative, nativeAv
       <button type="button" aria-label={t('compactChangesNextFile')} disabled={!files.length || windowed.selected >= files.length - 1}
         onClick={() => selectFile(files[windowed.selected + 1].path)}>›</button>
       {windowed.large && <span title={t('compactChangesLargeDiff')}>1 / {files.length}</span>}
-    </div>
+    </div>}
     {saveFailed && <p role="status" className="wb-compact-note">{t('compactChangesSaveFailed')}</p>}
     <div className="wb-compact-scroll" ref={scroll}>
       {!files.length && <div className="wb-compact-state"><p>{t(diff.files.length ? 'compactChangesNoMatch' : 'compactChangesEmptyComparison')}</p>

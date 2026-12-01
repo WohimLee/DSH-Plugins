@@ -58,27 +58,45 @@ let hostLog = '';
 let report;
 try {
   await git(['init', '--initial-branch=main']);
-  for (const name of ['committed.txt', 'staged.txt', 'unstaged.txt', 'mixed.txt']) await writeFile(join(repo, name), `${name}: before\n`);
+  const typescriptFixture = value => [
+    'export const configuration = {',
+    '  /* 中文说明：保留跨行注释',
+    '     const fake = "comment, not code"; */',
+    `  title: "${value}",`,
+    '  literal: "<img src=x onerror=globalThis.__unsafeDiff=1>",',
+    '};',
+    'export function ready(): boolean { return true; }',
+    '',
+  ].join('\n');
+  const markdownFixture = title => [
+    `# ${title}`, '',
+    '中文说明与 [documentation](https://example.invalid/docs) 链接。',
+    'Use `configuration.title` without rendering HTML.',
+    '',
+  ].join('\n');
+  await writeFile(join(repo, 'committed.ts'), typescriptFixture('before'));
+  await writeFile(join(repo, 'staged.md'), markdownFixture('Before heading'));
+  for (const name of ['unstaged.txt', 'mixed.txt']) await writeFile(join(repo, name), `${name}: before\n`);
   for (let index = 0; index < 22; index++) await writeFile(join(repo, `large-${String(index).padStart(2, '0')}.txt`), 'before\n');
   await git(['add', '.']); await git(['commit', '-m', 'base']);
   const baseSha = (await git(['rev-parse', 'HEAD'])).trim();
   await git(['switch', '-c', 'feature/real-compact-preview']);
-  await writeFile(join(repo, 'committed.txt'), 'committed.txt: branch change\n');
-  await git(['add', 'committed.txt']); await git(['commit', '-m', 'tracked branch change']);
+  await writeFile(join(repo, 'committed.ts'), typescriptFixture('branch change'));
+  await git(['add', 'committed.ts']); await git(['commit', '-m', 'tracked branch change']);
   const headSha = (await git(['rev-parse', 'HEAD'])).trim();
   // A local remote-tracking ref supplies automatic comparison without a URL or fetch.
   await git(['remote', 'add', 'origin', join(temp, 'never-contacted-local-origin')]);
   await git(['update-ref', 'refs/remotes/origin/main', baseSha]);
   await git(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main']);
-  await writeFile(join(repo, 'staged.txt'), 'staged.txt: staged change\n');
+  await writeFile(join(repo, 'staged.md'), markdownFixture('Updated heading'));
   await writeFile(join(repo, 'mixed.txt'), 'mixed.txt: index version\n');
-  await git(['add', 'staged.txt', 'mixed.txt']);
+  await git(['add', 'staged.md', 'mixed.txt']);
   await writeFile(join(repo, 'mixed.txt'), 'mixed.txt: working tree version\n');
   await writeFile(join(repo, 'unstaged.txt'), 'unstaged.txt: unstaged change\n');
   for (let index = 0; index < 22; index++) await writeFile(join(repo, `large-${String(index).padStart(2, '0')}.txt`), 'after\n');
   const status = await git(['status', '--porcelain=v1']);
   assert.match(status, /MM mixed.txt/);
-  assert.match(status, /M  staged.txt/);
+  assert.match(status, /M  staged.md/);
   assert.match(status, / M unstaged.txt/);
   const runtimeVersion = (await command(['--version'])).trim();
   if (artifact) await command(['plugin', '--profile', 'web', 'add', artifact]);
@@ -110,12 +128,12 @@ export async function apply(ctx) {
     for (const [key, scope] of Object.entries(scopes)) diffs[key] = await ctx.forgePanel.localDiff(session, scope, signal);
     const names = diff => diff.files.map(file => file.path).sort();
     const large = Array.from({ length: 22 }, (_, index) => 'large-' + String(index).padStart(2, '0') + '.txt');
-    assert.deepEqual(names(diffs.automatic), ['committed.txt', ...large, 'mixed.txt', 'staged.txt', 'unstaged.txt'].sort());
+    assert.deepEqual(names(diffs.automatic), ['committed.ts', ...large, 'mixed.txt', 'staged.md', 'unstaged.txt'].sort());
     assert.deepEqual(names(diffs.named), names(diffs.automatic));
-    assert.deepEqual(names(diffs.commit), ['committed.txt']);
-    assert.deepEqual(names(diffs.staged), ['mixed.txt', 'staged.txt']);
+    assert.deepEqual(names(diffs.commit), ['committed.ts']);
+    assert.deepEqual(names(diffs.staged), ['mixed.txt', 'staged.md']);
     assert.deepEqual(names(diffs.unstaged), [...large, 'mixed.txt', 'unstaged.txt'].sort());
-    assert.deepEqual(names(diffs.uncommitted), [...large, 'mixed.txt', 'staged.txt', 'unstaged.txt'].sort());
+    assert.deepEqual(names(diffs.uncommitted), [...large, 'mixed.txt', 'staged.md', 'unstaged.txt'].sort());
     const expectedCounts = { automatic: 26, named: 26, commit: 1, staged: 2, unstaged: 24, uncommitted: 25 };
     for (const [key, diff] of Object.entries(diffs)) {
       assert.equal(diff.omitted, 0);
@@ -202,7 +220,7 @@ export async function apply(ctx) {
     await button.click();
     const compact = page.locator('[data-wb-compact-changes]');
     await compact.waitFor({ state: 'visible' });
-    await compact.locator('[data-compact-file="committed.txt"]').waitFor();
+    await compact.locator('[data-compact-file="committed.ts"]').waitFor();
     const allFiles = compact.getByRole('combobox', { name: 'All files', exact: true });
     assert.equal(await allFiles.locator('option').count(), 26);
     assert.equal(await compact.locator('[data-compact-file]').count(), 1, '>20 files renders just one real file at a time');
@@ -218,13 +236,15 @@ export async function apply(ctx) {
     await waitFor(async () => (await compact.locator('.wb-compact-identity').textContent()).endsWith('→ main'), 'named base result');
     snapshots.named = await compact.innerText();
     await compact.getByRole('combobox', { name: 'Commits', exact: true }).selectOption(headSha);
-    await waitFor(async () => await allFiles.locator('option').count() === 1, 'real selected commit');
+    await waitFor(async () => await compact.locator('[data-compact-file]').count() === 1 && await allFiles.count() === 0,
+      'real selected commit renders directly without small-comparison file navigation');
     assert.equal(await compact.locator('.wb-compact-toolbar .wb-compact-counts').textContent(), '+1 −1');
-    await compact.locator('[data-compact-file="committed.txt"]').waitFor();
+    await compact.locator('[data-compact-file="committed.ts"]').waitFor();
     snapshots.commit = await compact.innerText();
     for (const [scope, count] of [['staged', 2], ['unstaged', 24], ['uncommitted', 25]]) {
       await compact.getByRole('combobox', { name: 'Comparison', exact: true }).selectOption(scope);
-      await waitFor(async () => await allFiles.locator('option').count() === count, `${scope} real UI count`);
+      await waitFor(async () => count > 20 ? await allFiles.locator('option').count() === count
+        : await compact.locator('[data-compact-file]').count() === count && await allFiles.count() === 0, `${scope} real UI count`);
       const counts = await compact.locator('.wb-compact-toolbar .wb-compact-counts').textContent();
       assert.equal(counts, `+${count} −${count}`);
       snapshots[scope] = await compact.innerText();
@@ -232,6 +252,23 @@ export async function apply(ctx) {
     await compact.getByRole('combobox', { name: 'Comparison', exact: true }).selectOption('branch');
     await waitFor(async () => await allFiles.locator('option').count() === 26, 'restore full real branch');
     await comparison.locator('summary').click();
+    await allFiles.selectOption('committed.ts');
+    const realTs = compact.locator('[data-compact-file="committed.ts"]');
+    await realTs.locator('code[data-language="typescript"][data-wb-syntax] span[style]').first().waitFor({ state: 'attached' });
+    const tsLines = await realTs.locator('.wb-compact-code code').allTextContents();
+    assert.deepEqual(tsLines, [
+      'export const configuration = {', '  /* 中文说明：保留跨行注释',
+      '     const fake = "comment, not code"; */', '  title: "before",', '  title: "branch change",',
+      '  literal: "<img src=x onerror=globalThis.__unsafeDiff=1>",', '};',
+      'export function ready(): boolean { return true; }',
+    ], 'real Git TS hunk text is preserved exactly after native tokenization');
+    const commentColors = await realTs.locator('.wb-compact-code code').evaluateAll(codes =>
+      codes.slice(1, 3).map(code => [...new Set([...code.querySelectorAll('span[style]')]
+        .filter(span => span.textContent.trim()).map(span => getComputedStyle(span).color))]));
+    assert.equal(commentColors[0].length, 1);
+    assert.deepEqual(commentColors[0], commentColors[1], 'real Git multiline comment retains grammar state across lines');
+    assert.equal(await realTs.locator('.wb-compact-code img, .wb-compact-code script, .wb-compact-code iframe').count(), 0);
+    assert.equal(await page.evaluate(() => window.__unsafeDiff), undefined);
     // Keep the 26-file Git/count contract unchanged: measure the actual returned
     // fixture rather than inventing richer UI-only diff data for a screenshot.
     const visual = {};
@@ -274,7 +311,13 @@ export async function apply(ctx) {
           added: palette('.wb-compact-toolbar .wb-compact-counts b'), deleted: palette('.wb-compact-toolbar .wb-compact-counts em'),
           nativeCheckbox: { opacity: getComputedStyle(checkbox).opacity, width: eye.width, height: eye.height },
           unifiedRows: [...panel.querySelectorAll('.wb-compact-diff tr[data-line]')].map(row =>
-            ({ numbers: row.querySelectorAll('.wb-compact-number').length, cells: row.cells.length })),
+            ({ numbers: row.querySelectorAll('.wb-compact-number').length, cells: row.cells.length,
+              visibleCells: [...row.cells].filter(cell => getComputedStyle(cell).display !== 'none').length,
+              gutterWidth: row.querySelector('.wb-compact-number').getBoundingClientRect().width,
+              codeInset: getComputedStyle(row.querySelector('.wb-compact-code')).paddingLeft })),
+          tokens: [...panel.querySelectorAll('code[data-wb-syntax] span[style]')].map(span => ({ text: span.textContent,
+            color: getComputedStyle(span).color })),
+          status: panel.querySelector('.wb-compact-status')?.textContent,
           rawHunks: [...panel.querySelectorAll('.wb-compact-sr')].filter(node => node.textContent.startsWith('@@')).map(node => {
             const style = getComputedStyle(node); return { clip: style.clipPath, width: node.getBoundingClientRect().width };
           }) };
@@ -285,13 +328,36 @@ export async function apply(ctx) {
         `${colorScheme}: every actual real-service code line has at least 4.5:1 body contrast`);
       assert.equal(measured.nativeCheckbox.opacity, '0', `${colorScheme}: no painted native checkbox beside the eye`);
       assert.ok(Math.min(measured.nativeCheckbox.width, measured.nativeCheckbox.height) >= 24);
-      assert.ok(measured.unifiedRows.length >= 2 && measured.unifiedRows.every(row => row.numbers === 1 && row.cells === 3),
-        `${colorScheme}: real-service Unified renders one visible number gutter`);
+      assert.ok(measured.unifiedRows.length >= 2 && measured.unifiedRows.every(row => row.numbers === 1 && row.cells === 3 &&
+        row.visibleCells === 2 && row.gutterWidth === 44 && row.codeInset === '12px'),
+      `${colorScheme}: real-service Unified paints a 44px number gutter and 12px code inset, no separate sign column`);
+      assert.ok(new Set(measured.tokens.map(token => token.color)).size >= 3,
+        `${colorScheme}: actual TS source has multiple native syntax colors`);
+      assert.equal(measured.status, 'M↓', `${colorScheme}: modified file header includes the down-arrow status`);
       assert.ok(measured.rawHunks.length > 0 && measured.rawHunks.every(hunk => hunk.clip === 'inset(50%)' && hunk.width <= 1),
         `${colorScheme}: real-service raw @@ ranges are clipped screen-reader text`);
       visual[colorScheme] = measured;
       if (process.env.DSH_TEST_ARTIFACTS) await page.screenshot({
         path: join(process.env.DSH_TEST_ARTIFACTS, `real-compact-preview-${colorScheme}.png`), fullPage: true });
+      await allFiles.selectOption('staged.md');
+      const realMd = compact.locator('[data-compact-file="staged.md"]');
+      await realMd.locator('code[data-language="markdown"][data-wb-syntax] span[style]').first().waitFor({ state: 'attached' });
+      assert.deepEqual(await realMd.locator('.wb-compact-code code').allTextContents(), [
+        '# Before heading', '# Updated heading', '',
+        '中文说明与 [documentation](https://example.invalid/docs) 链接。',
+        'Use `configuration.title` without rendering HTML.',
+      ], `${colorScheme}: real Git Markdown headings, link and inline-code source remain literal diff text`);
+      const markdownTokens = await realMd.locator('code[data-wb-syntax] span[style]').evaluateAll(spans => spans.map(span =>
+        ({ text: span.textContent, color: getComputedStyle(span).color })));
+      assert.ok(new Set(markdownTokens.map(token => token.color)).size >= 2,
+        `${colorScheme}: Markdown headings and links receive actual native token colors`);
+      assert.equal(await realMd.locator('.wb-compact-code a, .wb-compact-code h1').count(), 0,
+        'Markdown diff source is highlighted, never rendered as a document');
+      visual[colorScheme].markdownTokens = markdownTokens;
+      if (process.env.DSH_TEST_ARTIFACTS) await page.screenshot({
+        path: join(process.env.DSH_TEST_ARTIFACTS, `real-compact-markdown-${colorScheme}.png`), fullPage: true });
+      await allFiles.selectOption('committed.ts');
+      await realTs.waitFor();
     }
     report.ui = { text, snapshots, visual, errors, largeFileWindow: { totalFiles: 26, renderedFiles: 1 } };
     assert.deepEqual(errors, []);
