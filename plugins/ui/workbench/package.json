@@ -1,6 +1,6 @@
 {
   "name": "dsh-workbench",
-  "version": "0.5.52",
+  "version": "0.5.53",
   "private": true,
   "description": "为 DSH 提供常驻功能栏与 Codex 风格工作台布局，复用原生会话和扩展入口。",
   "type": "module",
@@ -78,6 +78,7 @@
     "@deepseek-ai/dsh-client-ui-conversation": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-layout": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-renderer": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-session": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-sidebar": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-sidebar-right": "0.2.2-rc.5",
@@ -110,6 +111,7 @@
     "@deepseek-ai/dsh-client-ui-conversation": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-layout": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-renderer": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-session": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-sidebar": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-sidebar-right": "0.2.2-rc.5",
