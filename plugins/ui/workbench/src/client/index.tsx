@@ -17,6 +17,7 @@ import { registerZoom } from './appearance/zoom.js';
 import { installAppearance } from './appearance/install.js';
 import { messages } from './messages.js';
 import { QuestionReply } from './conversation/QuestionReply.js';
+import { registerTurnTriggers } from './conversation/turn-trigger-register.js';
 import { registerQuestionCoexist } from './conversation/question-coexist-register.js';
 import { registerUnnamedQuestionCoexist } from './conversation/unnamed-question-register.js';
 import { LocalFilePreview } from './conversation/LocalFilePreview.js';
@@ -58,6 +59,7 @@ function assemble(ctx: Context): void {
   registerZoom(ctx);
   registerQuestionCoexist(ctx);
   registerUnnamedQuestionCoexist(ctx);
+  registerTurnTriggers(ctx);
   ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
     name: 'conversation.input.left', id: 'dsh-workbench:local-file-preview', order: 100, locale: 'workbench',
   }, LocalFilePreview));

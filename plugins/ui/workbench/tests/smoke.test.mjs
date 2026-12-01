@@ -11,7 +11,7 @@ test('Host service declares its required host dependencies', () => {
   assert.equal(typeof plugin.apply, 'function');
 });
 
-test('Client factory preserves native slot owners; disposal restores native navigation and the question reply', async () => {
+test('Client factory preserves native slot owners; disposal restores native navigation and chat renderers', async () => {
   let record;
   vm.runInNewContext(await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'), {
     AbortController, crypto: globalThis.crypto,
@@ -44,9 +44,10 @@ test('Client factory preserves native slot owners; disposal restores native navi
     'sidebar.session.action': { kind: 'hoc', scope: 'root' },
     'sidebar.footer.action': { kind: 'list', scope: 'root' },
   } }, NativeSidebar);
-  const NativeUserImages = () => null, NativeReply = () => null, NativeTool = () => null;
+  const NativeUserImages = () => null, NativeReply = () => null, NativeTrigger = () => null, NativeTool = () => null;
   core.register({ name: 'conversation.chat.node', key: 'question-reply' }, NativeReply);
   core.register({ name: 'conversation.chat.node', key: 'tool-call' }, NativeTool);
+  core.register({ name: 'conversation.chat.node', key: 'turn-trigger', locale: 'chat' }, NativeTrigger);
   const chatEntry = key => core.entriesOfSlot('conversation.chat.node').find(entry => entry.options.key === key)?.component;
   core.registerFactory({ name: 'conversation.chat.user.content', scope: 'session', locale: 'chat', children: {
     'conversation.chat.user.images': { kind: 'single', scope: 'session' },
@@ -70,11 +71,12 @@ test('Client factory preserves native slot owners; disposal restores native navi
       entries: name => core.entries(name),
       entriesOfSlot: name => core.entriesOfSlot(name),
       subscribe: (name, fn) => core.subscribe(name, fn),
-      inject(_name, fn) { const off = fn(); return typeof off === 'function' ? off : () => {}; },
+      inject(_name, fn) { const off = fn(); if (typeof off === 'function') cleanups.push(off); return off ?? (() => {}); },
       register(options, component) { const off = core.register(options, component); cleanups.push(off); return off; },
     },
-    locale: { register: () => () => {}, subscribe: () => () => {} },
+    locale: { register: () => () => {}, subscribe: () => () => {}, bind: () => key => key },
     layout: { selectPanel() {} },
+    sidebarRight: { mounted: { getSnapshot: () => undefined, subscribe: () => () => {} } },
     sidebarRightTabs: { register: () => () => {}, entries: () => [], guide: () => [], subscribe: () => () => {} },
     uiWorkspace: { startSession() {}, openSession() {} },
     workspaces: { list },
@@ -93,6 +95,7 @@ test('Client factory preserves native slot owners; disposal restores native navi
     assert.notEqual(core.entriesOfSlot('conversation.chat.user.images')[0].component, NativeUserImages);
     assert.equal(typeof chatEntry('question-reply'), 'function');
     assert.notEqual(chatEntry('question-reply'), NativeReply);
+    assert.notEqual(chatEntry('turn-trigger'), NativeTrigger);
     assert.equal(chatEntry('tool-call'), NativeTool);
   } finally { for (const off of cleanups.reverse()) await off(); }
   for (const slot of ['shell.overlay', 'sidebar.session.action', 'conversation.session.header.utilities', 'conversation.hero.frame', 'sidebar.right.tab.guide', 'sidebar.right.pane.tab.title', 'conversation.input.left']) {
@@ -103,5 +106,6 @@ test('Client factory preserves native slot owners; disposal restores native navi
   assert.equal(core.entriesOfSlot('sidebar.settings')[0].component, NativeSettings);
   assert.equal(core.entriesOfSlot('conversation.chat.user.images')[0].component, NativeUserImages);
   assert.equal(chatEntry('question-reply'), NativeReply);
+  assert.equal(chatEntry('turn-trigger'), NativeTrigger);
   assert.equal(chatEntry('tool-call'), NativeTool);
 });

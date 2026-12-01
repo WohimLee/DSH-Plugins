@@ -5,6 +5,8 @@ import { chromeStyles } from './chrome.js';
 import { pluginSearchStyles } from './plugins.js';
 import { scheduledStyles } from './scheduled.js';
 import { filePreviewStyles } from './file-preview.js';
+import { scheduledTriggerStyles } from '../conversation/scheduled-trigger-style.js';
+import { systemTriggerStyles } from '../conversation/system-trigger-style.js';
 
 const toolFrame = 'html[data-dsh-workbench] [data-slot="root"] > div:has(> div > [data-global-panel])';
 const pluginsFrame = `${toolFrame}:not([data-sidebar-drawer]):has([data-workbench-plugins-navigation]):has([data-plugin-panel])`;
@@ -169,4 +171,6 @@ html[data-dsh-workbench] .wb-source-picker select {
   html[data-dsh-workbench] { --dsh-workbench-rail: 0px; }
   html[data-dsh-workbench] .dsh-workbench-rail { display: none; }
 }
+${scheduledTriggerStyles}
+${systemTriggerStyles}
 ` + workspaceStyles + controlStyles + scheduledStyles + chromeStyles + pluginSearchStyles + filePreviewStyles;

@@ -23,9 +23,9 @@ const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, DSH_HOME: h
   SSH_CONNECTION: '127.0.0.1 1 127.0.0.1 2',
   TMPDIR: process.env.TMPDIR ?? tmpdir(), SYSTEMROOT: process.env.SYSTEMROOT, CI: 'true', NO_COLOR: '1' };
 
-function run(command, args, cwd = temp) {
+function run(command, args, cwd = temp, childEnv = env) {
   return new Promise((accept, reject) => {
-    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { cwd, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     const collect = data => { output = (output + data).slice(-40000); };
     child.stdout.on('data', collect); child.stderr.on('data', collect);
@@ -3363,6 +3363,15 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS removal/restart restores native sidebar and session navigation while preserving third-party plugin.');
   console.log(`DSH: ${runtimeVersion}; Browser: ${browser.version()}`);
+  await browser.close();
+  await host.stop();
+  browser = host = page = undefined;
+  const timelineOutput = await run(process.execPath, [join(directory, 'tests/conversation-events-host.mjs')], directory, {
+    ...env, DSH_TEST_ARTIFACT: artifact, DSH_TEST_CLI: cli,
+    DSH_TEST_ARTIFACTS: process.env.DSH_TEST_ARTIFACTS,
+    DSH_TEST_BROWSER_EXECUTABLE: process.env.DSH_TEST_BROWSER_EXECUTABLE,
+  });
+  console.log(timelineOutput.trim());
 } catch (error) {
   if (page) console.error((await page.locator('body').innerText().catch(() => '')).slice(0, 5000));
   if (process.env.DSH_TEST_ARTIFACTS && page) {
