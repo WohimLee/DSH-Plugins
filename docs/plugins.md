@@ -41,7 +41,7 @@
 
 | 插件 | 版本 | 用途 | DSH | Web / Desktop / Headless |
 | --- | --- | --- | --- | --- |
-| [dsh-codex](../plugins/runtime/codex/README.md) | 0.1.13 | 将 Codex 桌面登录与 OpenAI API 账号可用的模型接入 DSH 原生模型循环。 | >=0.2.2-rc.4 <0.2.3-0 | verified / verified / unverified |
+| [dsh-codex](../plugins/runtime/codex/README.md) | 0.2.0 | 将 Codex 桌面登录与 OpenAI API 账号可用的模型接入 DSH 原生模型循环。 | >=0.2.2-rc.4 <0.2.3-0 | verified / verified / unverified |
 | [dsh-grok](../plugins/runtime/grok/README.md) | 0.1.7 | 使用 xAI API Key 将 Grok 语言模型接入 DSH 模型选择器。 | 0.2.2-rc.5 | verified / unverified / unverified |
 | [dsh-qoder](../plugins/runtime/qoder/README.md) | 0.1.14 | 通过 Qoder Agent SDK 将 Qoder 模型接入 DSH 原生模型循环。 | 0.2.2-rc.5 | verified / verified / unverified |
 

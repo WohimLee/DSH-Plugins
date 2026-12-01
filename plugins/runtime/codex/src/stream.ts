@@ -2,8 +2,13 @@ import { LlmError, ToolCallId } from '@deepseek-ai/dsh-llm';
 import type { StreamChunk, ContentBlock } from '@deepseek-ai/dsh-llm';
 import { streamFailure, type HeaderReader } from './failure.js';
 import { record } from './local.js';
+import { createReplay, MAX_OUTPUT_ITEMS, MAX_REPLAY_BYTES, type CompletedResponse, type ReplayIdentity, type ReplayItem } from './replay.js';
 
 type ByteStream = ReadableStream<Uint8Array> | import('node:stream/web').ReadableStream<Uint8Array>;
+interface StreamOptions {
+  replay: ReplayIdentity & { request: ReplayItem };
+  onCompleted?: (response: CompletedResponse) => void;
+}
 
 // Bound one SSE frame so a malformed remote stream cannot grow memory indefinitely.
 async function* frames(body: ByteStream): AsyncGenerator<Record<string, unknown>> {
@@ -36,11 +41,20 @@ async function* frames(body: ByteStream): AsyncGenerator<Record<string, unknown>
   }
 }
 export async function* parseStream(body: ByteStream, headers?: HeaderReader,
-  source: 'Codex' | 'OpenAI API' = 'Codex', credentials: readonly string[] = []): AsyncGenerator<StreamChunk> {
+  source: 'Codex' | 'OpenAI API' = 'Codex', credentials: readonly string[] = [],
+  options?: StreamOptions): AsyncGenerator<StreamChunk> {
   let nextIndex = 0, sawTool = false;
   let active: { index: number; type: 'text' | 'reasoning'; text: string } | undefined;
+  const visibleBlocks: ContentBlock[] = [];
+  const completedItems: ReplayItem[] = [];
+  let capturedBytes = 0;
+  let capture = source === 'Codex' ? options : undefined;
   function* close(): Generator<StreamChunk> {
-    if (active) { yield { type: 'block-end', index: active.index, block: { type: active.type, text: active.text } }; active = undefined; }
+    if (!active) return;
+    const block: ContentBlock = { type: active.type, text: active.text };
+    if (capture) visibleBlocks.push(block);
+    yield { type: 'block-end', index: active.index, block };
+    active = undefined;
   }
   try {
     for await (const event of frames(body)) {
@@ -56,6 +70,15 @@ export async function* parseStream(body: ByteStream, headers?: HeaderReader,
         yield { type: blockType === 'text' ? 'text-delta' : 'reasoning-delta', index: active.index, text: event.delta };
       } else if (type === 'response.output_item.done') {
         const item = record(event.item);
+        if (capture) {
+          capturedBytes += Buffer.byteLength(JSON.stringify(item));
+          if (capturedBytes <= MAX_REPLAY_BYTES && completedItems.length < MAX_OUTPUT_ITEMS) completedItems.push(item);
+          else {
+            capture = undefined;
+            completedItems.length = 0;
+            visibleBlocks.length = 0;
+          }
+        }
         if (item.type === 'function_call') {
           if (typeof item.call_id !== 'string' || !item.call_id || typeof item.name !== 'string' || !item.name || typeof item.arguments !== 'string') {
             throw new LlmError('Codex 工具调用格式错误。', 'INVALID_RESPONSE');
@@ -63,6 +86,7 @@ export async function* parseStream(body: ByteStream, headers?: HeaderReader,
           yield* close(); sawTool = true;
           const index = nextIndex++, id = ToolCallId(item.call_id);
           const block: ContentBlock = { type: 'tool-call', id, name: item.name, arguments: item.arguments };
+          if (capture) visibleBlocks.push(block);
           yield { type: 'block-start', index, blockType: 'tool-call' };
           yield { type: 'tool-call-delta', index, id, name: item.name, argumentsDelta: item.arguments };
           yield { type: 'block-end', index, block };
@@ -80,7 +104,13 @@ export async function* parseStream(body: ByteStream, headers?: HeaderReader,
         if (type === 'response.incomplete' && record(response.incomplete_details).reason !== 'max_output_tokens') {
           throw new LlmError('Codex 响应未完成。', 'INVALID_RESPONSE');
         }
-        yield { type: 'finish', reason: { kind: type === 'response.incomplete' ? 'max-tokens' : sawTool ? 'tool-calls' : 'stop' } }; return;
+        const replay = type === 'response.completed' && capture
+          ? createReplay(capture.replay, capture.replay.request, response, completedItems, visibleBlocks, credentials)
+          : undefined;
+        if (replay?.cursor) capture?.onCompleted?.(replay.cursor);
+        yield { type: 'finish', reason: { kind: type === 'response.incomplete' ? 'max-tokens' : sawTool ? 'tool-calls' : 'stop' },
+          ...(replay ? { replayState: replay.state } : {}) };
+        return;
       } else if (type === 'error' || type === 'response.failed') {
         throw streamFailure(event, headers, source, credentials);
       } else if (type === 'response.refusal.delta') {

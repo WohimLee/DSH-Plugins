@@ -7,7 +7,7 @@
 ## DSH 原生行为与接入方式
 
 - **原生行为**。会话从 DSH 模型选择器或 `/model` 选择宿主模型目录里的路由，由 DSH 执行工具和保存会话。
-- **接入方式**。通过 `ctx.llm.registerAdapter` 注册默认 `codex` 及额外桌面账号的 `codex-account-*` 路由。API 账号以独立的 `codex-api-account-*` 路由注册。适配器将流式回复和模型提出的工具调用交回 DSH。停用会撤销插件的适配器注册。 [Host 入口](src/index.ts)
+- **接入方式**。通过 `ctx.llm.registerAdapter` 注册默认 `codex` 及额外桌面账号的 `codex-account-*` 路由。API 账号以独立的 `codex-api-account-*` 路由注册。适配器将流式回复和模型提出的工具调用交回 DSH，并利用宿主的回放元数据保存已完成响应的原生响应项。停用会撤销注册、释放连接并结束工具等待。 [Host 入口](src/index.ts)
 - **验证证据**。在 macOS Desktop `0.2.2-rc.5` 的独立 Worktree 会话中，已通过 0.1.9 选择 GPT-6.2-Sol high 并收到真实回复。 [plugin.meta.json](plugin.meta.json)
 
 ## 前提与安装
@@ -25,7 +25,7 @@ pnpm --filter dsh-codex pack --pack-destination /tmp
 在目标 DSH 环境运行（替换 tarball 路径）：
 
 ```sh
-dsh plugin --profile web add /tmp/dsh-codex-0.1.12.tgz
+dsh plugin --profile web add /tmp/dsh-codex-0.2.0.tgz
 ```
 
 重启后在模型选择器选择 **Codex** 下的模型。Desktop 应在桌面应用的插件页安装该 tarball；桌面版为插件兼容基线，随实际桌面版升级验证，不通过版本豁免安装。包保持 private，未发布 npm。
@@ -75,6 +75,16 @@ pnpm --filter dsh-codex test:host
 单元和契约测试使用合成凭据、临时目录和模拟响应，包含真实 Cordis/LLM 服务的注册、prepareCall、卸载与重载。`test:host` 构建 tarball，检查发布文件，然后用临时 DSH_HOME 安装并启动真实 Web 宿主，不读取日常 DSH home，不发送模型请求。2026-11-18 已在 macOS Desktop 0.2.2-rc.3 安装并启用 0.1.2，模型选择器显示 Codex 分组及 10 个本地缓存模型。2026-11-20 使用 Desktop 内置 Node 24.21.0 调用 0.1.6 适配器，在当前 macOS 手动 HTTPS 代理下使用真实账号发送简短提示，GPT-6.2-Astra high 返回文本与正常结束帧。
 
 桌面账号指定 `https://chatgpt.com/backend-api/codex/responses`，API 账号使用 `https://api.openai.com/v1` 的官方接口。两种连接均拒绝自动跟随重定向。限流、普通服务端故障、超时或流中断交由 DSH 对失败的模型请求执行有限重试；额度耗尽、凭据错误、无效请求和无法分类的流式错误不盲重试。
+
+### 桌面会话的上下文复用
+
+普通桌面会话使用按账号和会话区分的稳定标识。已完成的响应通过 DSH 保存可回放的原生项，包括助手消息阶段、加密推理项和工具调用。恢复时核对账号、模型、历史前缀和宿主消息。旧会话、历史压缩和切换模型仍可从宿主提供的当前历史完整请求。
+
+同一 WebSocket 连接上，只有本次请求延续上次请求及其已完成输出时才发送新增项和 `previous_response_id`。握手失败或服务端明确拒绝续接时使用完整 HTTP/SSE 请求。取消、账号切换和卸载会结束对应连接。同一工具步骤沿用 DSH 的重试和审批规则。
+
+拥有溢出存储服务时，桌面路由超过 16 KiB 的纯文本 `bash` 和 `job_output` 结果保留预览及完整结果的读取位置。已有宿主截断、错误结果和结构化内容保留原生处理。30 秒内重复隐式读取仍在运行且输出、进度均无变化的自有任务时，最多等待 5 秒的宿主任务事件，再执行原生查询。显式等待或查询参数继续按宿主规则执行。长会话按 DSH 的压缩策略处理，压缩后从新前缀建立续接。
+
+### 故障恢复
 
 桌面账号（默认及额外绑定）在流式错误或 HTTP 503 JSON 中确认 `server_is_overloaded` / `server_overloaded` 时，只有收到有效的 `Retry-After` 才自动重试。沿用宿主每个模型步骤的普通 5 次预算，单次最多接受 10 分钟的服务端等待，不提前重发；无法识别的等待值或超出上限时结束轮次。等待通过原生重试行展示，可用原生停止按钮取消，路由卸载也会中止等待，账号变更不发送旧请求。到期只由宿主重发当前模型步骤，不重跑已完成工具。没有改变普通短退避、独立等网或 OpenAI API 路由的策略。
 

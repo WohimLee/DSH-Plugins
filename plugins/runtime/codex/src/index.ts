@@ -5,6 +5,7 @@ import { LlmAdapter, LlmError, attributionHeaders, resolveRetryPolicy } from '@d
 import type { GenerateOptions, LlmResolvedModelInfo, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm';
 import { applyCodexApi } from './api.js';
 import { describeModel } from './catalog.js';
+import { installDesktopContextPolicy } from './context-policy.js';
 import { accountIdentity, desktopAccountsKey, findCodexCli, readDesktopAccounts, updateDesktopAccounts } from './desktop.js';
 import type { DesktopAccount, DesktopAccountChange, DesktopAccountResult } from './desktop.js';
 import { codexHome, loadCredential, modelsFromCache } from './local.js';
@@ -18,6 +19,8 @@ import { connectionFailure } from './model-network-failure.js';
 import { assertNetworkRoute, bindNetworkFailure, clearNetworkFailure, installNetworkRecovery } from './model-network-recovery.js';
 import { parseStream } from './stream.js';
 import { readCodexUsage } from './usage.js';
+import { CodexWebSocketTransport } from './websocket.js';
+import { createHash } from 'node:crypto';
 import { unwatchFile, watchFile } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -34,6 +37,8 @@ export const Config: Schema<PluginConfig> = Schema.object({
   }))]).description('显式模型列表；省略时读取 Codex models_cache.json'),
 });
 export const RESPONSES_URL = 'https://chatgpt.com/backend-api/codex/responses';
+const WEBSOCKET_URL = 'wss://chatgpt.com/backend-api/codex/responses';
+const hostFetch = globalThis.fetch;
 const defaultRetryPolicy = resolveRetryPolicy(undefined, 'codex.retryPolicy');
 // Five attempts with the default base and jitter stay below the original 10s local cap.
 const desktopRetryPolicy = Object.freeze({ ...defaultRetryPolicy, maxDelayMs: MAX_CODEX_COOLDOWN_MS });
@@ -78,11 +83,14 @@ export class CodexAdapter extends LlmAdapter {
   private readonly config: PluginConfig;
   private readonly cache: ModelCache;
   private readonly lifetime = new AbortController();
+  private readonly websocket?: CodexWebSocketTransport;
   constructor(config: PluginConfig = {}, private readonly fetchImpl: typeof fetch = fetch,
     private readonly attachments: () => Context['attachments'] | undefined = () => undefined,
-    snapshotRoot?: string, private readonly account?: DesktopAccount) {
+    snapshotRoot?: string, private readonly account?: DesktopAccount, websocket?: CodexWebSocketTransport) {
     super(); this.config = structuredClone(config); this.home = codexHome(this.config);
     this.cache = new ModelCache(this.home, snapshotRoot);
+    // A caller that replaces the HTTP transport owns its request boundary.
+    this.websocket = websocket ?? (fetchImpl === hostFetch ? new CodexWebSocketTransport() : undefined);
     if (config.codexPath && !isAbsolute(config.codexPath)) {
       throw new LlmError('Codex CLI 路径必须为绝对路径。', 'INVALID_CONFIG');
     }
@@ -110,7 +118,10 @@ export class CodexAdapter extends LlmAdapter {
     }
   }
   get routeSignal(): AbortSignal { return this.lifetime.signal; }
-  dispose(): void { this.lifetime.abort(); }
+  dispose(): void {
+    this.lifetime.abort();
+    this.websocket?.dispose();
+  }
   override providerInfo(provider: string) { return { id: provider, name: this.account ? `Codex · ${this.account.label}` : 'Codex' }; }
   override providerRetryPolicy() { return desktopRetryPolicy; }
   override async listModels(provider: string): Promise<LlmResolvedModelInfo[]> {
@@ -156,31 +167,64 @@ export class CodexAdapter extends LlmAdapter {
         ? (ref: Parameters<typeof attachments.readImageRequest>[0]) => attachments.readImageRequest(
           ref, this.imageRequestTarget(options.provider, options.model, ref), signal,
         ) : undefined;
-      const body = await buildRequest(options, readImage);
-      if (this.fetchImpl === fetch) dispatcher = await systemProxy(new URL(RESPONSES_URL).hostname, signal);
+      const preparedAccount = accountIdentity((await this.credential()).accountId);
+      const replay = { account: preparedAccount, model: options.model, provider: options.provider };
+      const body = await buildRequest(options, readImage, replay);
       const credential = await this.credential();
       signal.throwIfAborted();
       const account = identity = accountIdentity(credential.accountId);
+      if (preparedAccount !== account) {
+        throw new LlmError('Codex 账号在准备请求期间已变更，请确认账号后再试。', 'AUTH');
+      }
       if (permit && (permit.route !== this.routeSignal || permit.route.aborted || permit.identity !== account)) {
         throw new LlmError('Codex 账号在等待服务恢复期间已变更，请确认账号后再试。', 'AUTH');
       }
       assertNetworkRoute(options.signal, options.provider, this.routeSignal, account);
       permit?.release?.();
-      const init = { method: 'POST', signal,
-        headers: { authorization: `Bearer ${credential.accessToken}`, 'chatgpt-account-id': credential.accountId,
-          originator: 'codex_cli_rs', 'content-type': 'application/json', accept: 'text/event-stream', ...attributionHeaders() },
-        body: JSON.stringify(body), redirect: 'error' as const };
-      // Only connection establishment at the fetch boundary can enter the separate wait policy.
-      const response = await (dispatcher ? proxyFetch(RESPONSES_URL, { ...init, dispatcher }) : this.fetchImpl(RESPONSES_URL, init))
-        .catch((error: unknown) => {
-          const failure = connectionFailure(error);
-          if (failure && !signal.aborted) bindNetworkFailure(options.signal, options.provider, this.routeSignal, account);
-          throw failure ?? error;
-        });
+      // Keep routing stable per account and session, and keep auxiliary calls separate.
+      const sessionId = options.sessionId && createHash('sha256').update(JSON.stringify([
+        account, options.provider, options.sessionId, options.purpose ?? '',
+      ])).digest('hex');
+      const headers = {
+        authorization: `Bearer ${credential.accessToken}`, 'chatgpt-account-id': credential.accountId,
+        originator: 'codex_cli_rs', ...(sessionId ? { 'session-id': sessionId } : {}), ...attributionHeaders(),
+      };
+      if (sessionId) body.prompt_cache_key = sessionId;
       const privateIds = [credential.accessToken, credential.accountId];
-      if (!response.ok) throw await httpFailure(response, 'Codex', privateIds, signal);
-      if (!response.body) throw new LlmError('Codex 响应没有数据流。', 'INVALID_RESPONSE');
-      for await (const chunk of parseStream(response.body, response.headers, 'Codex', privateIds)) {
+      const socket = sessionId && !options.purpose ? await this.websocket?.open({
+        url: WEBSOCKET_URL, sessionId, account, body, headers, signal,
+        authGeneration: createHash('sha256').update(credential.accessToken).digest('hex'),
+      }) : undefined;
+      let stream: Parameters<typeof parseStream>[0] | undefined = socket?.body;
+      let responseHeaders: Parameters<typeof parseStream>[1] = socket?.headers;
+      if (!stream) {
+        if (this.fetchImpl === fetch) dispatcher = await systemProxy(new URL(RESPONSES_URL).hostname, signal);
+        const current = await this.credential();
+        signal.throwIfAborted();
+        if (accountIdentity(current.accountId) !== account) {
+          throw new LlmError('Codex 账号在准备请求期间已变更，请确认账号后再试。', 'AUTH');
+        }
+        headers.authorization = `Bearer ${current.accessToken}`;
+        privateIds.push(current.accessToken);
+        const init = { method: 'POST', signal,
+          headers: { ...headers, 'content-type': 'application/json', accept: 'text/event-stream' },
+          body: JSON.stringify(body), redirect: 'error' as const };
+        // Only connection establishment at the fetch boundary enters the separate wait policy.
+        const response = await (dispatcher ? proxyFetch(RESPONSES_URL, { ...init, dispatcher }) : this.fetchImpl(RESPONSES_URL, init))
+          .catch((error: unknown) => {
+            const failure = connectionFailure(error);
+            if (failure && !signal.aborted) bindNetworkFailure(options.signal, options.provider, this.routeSignal, account);
+            throw failure ?? error;
+          });
+        if (!response.ok) throw await httpFailure(response, 'Codex', privateIds, signal);
+        if (!response.body) throw new LlmError('Codex 响应没有数据流。', 'INVALID_RESPONSE');
+        stream = response.body;
+        responseHeaders = response.headers;
+      }
+      for await (const chunk of parseStream(stream, responseHeaders, 'Codex', privateIds, {
+        replay: { ...replay, request: body },
+        onCompleted: socket?.onCompleted,
+      })) {
         if (chunk.type === 'finish' && chunk.reason.kind !== 'error' && chunk.reason.kind !== 'aborted') {
           clearNetworkFailure(options.signal, options.provider);
           if (options.signal) cooldownPermits.get(options.signal)?.delete(options.provider);
@@ -237,6 +281,7 @@ export function apply(ctx: Context, config: PluginConfig = {}): void {
   const routeSignal = (provider: string) => routes.get(provider)?.adapter.routeSignal;
   installNetworkRecovery(ctx, routeSignal);
   installDesktopCooldownGuard(ctx, routeSignal);
+  installDesktopContextPolicy(ctx, routeSignal);
   ctx.effect(() => () => {
     live = false;
     for (const route of routes.values()) route.dispose();
