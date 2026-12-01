@@ -57,7 +57,7 @@ requestId 按发送者、目标隔离；目标持久化 inbox 记录用于去重
 
 原生 `send_message` 仅服务子代理树。此插件新增四个 peer-session 工具，不替换或修改原生工具。使用公开 agents、sessions、sessionController、sessionQuery、workspaceRegistry 与工具注册服务；不修改官方宿主或桌面源码，不依赖私有 DOM 或数据库路径。
 
-原生非人类输入按来源和唤醒状态展示为 `context` 或 `turn-trigger`。Client 通过公开 `uiConversation.events.register()` 注册专有 `session-bridge-relay` Definition，只对 append 的真实 bridge relay 输入进行 Chat 目标 exclusive claim；不改变 Trajectory 等其他目标。其 `conversation.chat.node` 同名 renderer 使用本插件独占 key（无全局 renderer 覆盖），正文复用公开 `conversation.user.text` Factory，气泡沿用宿主公开几何与主题变量。来源标题读取 `useSessions`，可用且未归档时调用公开 `uiWorkspace.openSession()`；注册、样式、观察器和复制反馈计时器随插件/组件释放。气泡蓝色由宿主语义主题令牌混合生成，Workbench 组合下继承其用户气泡文字排版，不改 Workbench 产物。
+原生非人类输入按来源和唤醒状态展示为 `context` 或 `turn-trigger`。Client 通过公开 `uiConversation.events.register()` 注册专有 `session-bridge-relay` Definition，只对 append 的真实 bridge relay 输入进行 Chat 目标 exclusive claim；不改变 Trajectory 等其他目标。其 `conversation.chat.node` 同名 renderer 使用本插件独占 key（无全局 renderer 覆盖），正文复用公开 `conversation.user.text` Factory，气泡沿用宿主公开几何与主题变量。来源标题读取 `useSessions`，可用且未归档时调用公开 `uiWorkspace.openSession()`；注册、样式、观察器和复制反馈计时器随插件/组件释放。气泡背景和正文直接读取普通用户气泡同一宿主主题令牌（`--dsw-specific-bubble` / `--dsw-alias-label-primary`），不另配近似颜色；共享 `data-message-bubble` 标识，Workbench 组合下继承其用户气泡背景和文字排版，不改 Workbench 产物。Agent 身份仅通过气泡外的来源标识区分。
 
 Host 方法是受信任的宿主服务，不代表远程 peer 的 ACL 校验。本插件要求确切存活的普通执行 Agent，排除子代理目标，并遵守宿主工具策略；不能把无 Remote invocation 时的 allows=true 解释成用户授权。
 

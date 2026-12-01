@@ -266,7 +266,20 @@ async function checkMatrix(mode) {
     const nativeTypography = await native.evaluate(element => ({ fontSize: getComputedStyle(element).fontSize, lineHeight: getComputedStyle(element).lineHeight }));
     assert.equal(geometry.fontSize, nativeTypography.fontSize, 'relay inherits ordinary bubble typography');
     assert.equal(geometry.lineHeight, nativeTypography.lineHeight);
-    evidence.samples.push({ mode, width, theme, collapsed, expanded, geometry });
+    const palette = element => {
+      const css = getComputedStyle(element);
+      return { backgroundColor: css.backgroundColor, color: css.color,
+        borderTop: css.borderTop, borderRight: css.borderRight,
+        borderBottom: css.borderBottom, borderLeft: css.borderLeft };
+    };
+    const nativePalette = await native.evaluate(palette);
+    const relayPalette = await long.locator('[data-relay-bubble]').evaluate(palette);
+    // Record both observed values before asserting, so old-package failures
+    // preserve the exact native/relay difference in delivery evidence.
+    evidence.samples.push({ mode, width, theme, collapsed, expanded, geometry,
+      native: nativePalette, relay: relayPalette });
+    assert.deepEqual(relayPalette, nativePalette,
+      `${mode}/${width}/${theme}: relay background, foreground and all borders must exactly match the real native user bubble`);
     await screenshot(`relay-${mode}-${width}-${theme}-expanded`);
     await expand.click();
     await screenshot(`relay-${mode}-${width}-${theme}-collapsed`);

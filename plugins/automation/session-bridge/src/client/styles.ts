@@ -22,9 +22,6 @@ export const styles = `
   font-size:var(--dsh-content-font-size, 14px); line-height:calc(22px + var(--dsh-content-font-delta, 0px));
   color:var(--dsw-alias-label-primary); white-space:pre-wrap; overflow-wrap:anywhere;
 }
-/* Blue attribution bubble also works without Workbench; use theme aliases only. */
-[data-session-bridge-relay] [data-relay-bubble] { background:color-mix(in srgb, var(--dsw-alias-trajectory-accent) 12%, var(--dsw-alias-bg-base)); }
-body[data-ds-dark-theme] [data-session-bridge-relay] [data-relay-bubble] { background:color-mix(in srgb, var(--dsw-alias-trajectory-accent) 36%, var(--dsw-alias-bg-base)); }
 [data-session-bridge-relay] [data-relay-body] { min-width:0; line-height:inherit; }
 [data-session-bridge-relay] [data-relay-body][data-collapsed] { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 [data-session-bridge-relay] [data-relay-expand] { display:flex; align-items:center; gap:6px; margin-top:12px; min-height:24px; }
