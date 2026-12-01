@@ -2003,14 +2003,22 @@ try {
   const compactFile = path => compact.locator(`[data-compact-file="${path}"]`);
   const longFile = compactFile('src/long-lines.ts');
   const longDiff = longFile.getByRole('region', { name: 'Diff code', exact: true }).first();
-  const compactTools = compact.locator('.wb-compact-tools');
+  const compactTools = compact.locator('.wb-compact-top');
+  // The single mode icon describes the action it performs, not the current mode.
   const unified = compactTools.getByRole('button', { name: 'Unified', exact: true });
   const split = compactTools.getByRole('button', { name: 'Split', exact: true });
+  const mode = compactTools.getByRole('button', { name: /^(Unified|Split)$/ });
   const wrap = compactTools.getByRole('button', { name: 'Wrap lines', exact: true });
+  const filterButton = compactTools.getByRole('button', { name: 'Filter files', exact: true });
   const filterFiles = compact.getByRole('searchbox', { name: 'Filter files', exact: true });
+  const more = compact.locator('.wb-compact-more > summary');
+  const comparison = compact.locator('.wb-compact-comparison > summary');
   await longDiff.waitFor();
-  assert.equal(await unified.getAttribute('aria-pressed'), 'true', 'Summary starts its own preview in Unified mode');
+  assert.equal(await unified.count(), 0, 'Summary starts Unified with only its switch-to-Split icon');
   assert.equal(await split.getAttribute('aria-pressed'), 'false');
+  assert.equal(await filterFiles.count(), 0, 'filter input is collapsed by default');
+  assert.equal(await compact.getByText('Saved only for this preview, not native review.', { exact: true }).isVisible(), false,
+    'review guidance is not a persistent toolbar row');
   assert.equal(await wrap.getAttribute('aria-pressed'), 'false', 'long lines start unwrapped, not clipped');
   assert.equal(await right.getByText('Fixture Git diff body', { exact: true }).isVisible(), false,
     'Summary does not replace or enter the native Changes renderer');
@@ -2021,8 +2029,8 @@ try {
   const assertCompactFirstScreen = async label => {
     const layout = await compact.evaluate(panel => {
       const top = panel.querySelector('.wb-compact-top');
-      const base = panel.querySelector('.wb-compact-base');
-      const repo = panel.querySelector('.wb-compact-repo');
+      const base = panel.querySelector('.wb-compact-identity');
+      const repo = panel.querySelector('.wb-compact-pill');
       const panelBox = panel.getBoundingClientRect();
       const inside = element => { const box = element.getBoundingClientRect();
         return box.x >= panelBox.x - 1 && box.right <= panelBox.right + 1 && box.y >= panelBox.y && box.bottom <= panelBox.bottom; };
@@ -2033,8 +2041,8 @@ try {
     assert.deepEqual({ ...layout, base: undefined, totals: undefined }, {
       fits: true, topFits: true, baseVisible: true, totalsVisible: true, viewportFits: true, base: undefined, totals: undefined,
     }, `${label}: the compact tools, base and totals fit the first screen`);
-    assert.match(layout.base, /Base.*origin\/workbench-fixture-base.*fixture\/compact-preview/);
-    assert.match(layout.totals, /5\s*\+12\s*−3/);
+    assert.match(layout.base, /fixture\/compact-preview.*origin\/workbench-fixture-base/);
+    assert.match(layout.totals, /\+12\s*−3/);
   };
   await page.waitForFunction(() => {
     const panel = document.querySelector('[data-wb-compact-changes]');
@@ -2042,6 +2050,110 @@ try {
     return box && box.width > 200 && box.right <= innerWidth + 1;
   }, undefined, { timeout: 4000 });
   await assertCompactFirstScreen('wide');
+  const defaultChrome = await compact.evaluate(panel => {
+    const top = panel.querySelector('.wb-compact-top').getBoundingClientRect();
+    const files = panel.querySelector('.wb-compact-filebar').getBoundingClientRect();
+    return { width: panel.clientWidth, height: files.bottom - top.top };
+  });
+  assert.ok(defaultChrome.height <= 120,
+    `default compact chrome is at most 120 CSS px, not a review-form stack (${JSON.stringify(defaultChrome)})`);
+
+  // Every comparison goes through public Git operations and renders a different
+  // response; labels alone cannot satisfy these assertions.
+  await comparison.click();
+  const scopeSelect = compact.getByRole('combobox', { name: 'Comparison', exact: true });
+  const baseSearch = compact.getByRole('searchbox', { name: 'Search base branches', exact: true });
+  const baseSelect = compact.getByRole('combobox', { name: 'Base', exact: true });
+  const commitsSelect = compact.getByRole('combobox', { name: 'Commits', exact: true });
+  for (const [kind, count] of [['uncommitted', 4], ['unstaged', 3], ['staged', 2]]) {
+    await scopeSelect.selectOption(kind);
+    await compactFile(`scope/${kind}-0.ts`).getByText(`${kind.toUpperCase()}_MARKER_0`, { exact: true }).waitFor();
+    assert.equal(await compact.locator('[data-compact-file]').count(), count, `${kind} has its own returned files`);
+    assert.deepEqual(await page.evaluate(() => window.__workbenchProbeForge.reads.at(-1).scope), { kind });
+  }
+  await scopeSelect.selectOption('branch');
+  await longDiff.waitFor();
+  await page.evaluate(() => { window.__workbenchProbeForge.holdOptions = true; });
+  await baseSearch.fill('no-such-base');
+  await page.waitForFunction(() => window.__workbenchProbeForge.pendingOptions.length >= 2);
+  await page.evaluate(() => { window.__workbenchProbeForge.holdOptions = false; });
+  await baseSearch.fill('origin/main');
+  await baseSelect.locator('option[value="refs/remotes/origin/main"]').waitFor({ state: 'attached' });
+  await page.evaluate(async () => {
+    window.__workbenchProbeForge.releaseOptions();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await baseSelect.locator('option[value="refs/remotes/origin/main"]').count(), 1,
+    'late options from the obsolete search do not replace the current branch results');
+  await baseSelect.selectOption('refs/remotes/origin/main');
+  await compact.getByText('EXPLICIT_BASE_MARKER_0', { exact: true }).waitFor();
+  assert.equal(await compact.locator('[data-compact-file]').count(), 1);
+  assert.deepEqual(await page.evaluate(() => window.__workbenchProbeForge.reads.at(-1).scope),
+    { kind: 'branch', base: 'refs/remotes/origin/main', commits: null });
+  await commitsSelect.locator(`option[value="${'a'.repeat(40)}"]`).waitFor({ state: 'attached' });
+  await commitsSelect.selectOption('a'.repeat(40));
+  await compact.getByText('COMMIT_RANGE_MARKER_0', { exact: true }).waitFor();
+  assert.equal(await compact.locator('[data-compact-file]').count(), 2);
+  assert.match(await compact.locator('.wb-compact-identity').textContent(), /aaaaaaaa/,
+    'selected commit remains identifiable in the collapsed toolbar');
+  assert.deepEqual(await page.evaluate(() => window.__workbenchProbeForge.reads.at(-1).scope), {
+    kind: 'branch', base: 'refs/remotes/origin/main', commits: { from: 'a'.repeat(40), to: 'a'.repeat(40) },
+  }, 'a selected commit uses its real SHA, not fabricated HEAD or first-parent expressions');
+  assert.ok(await page.evaluate(() => window.__workbenchProbeForge.baseReads.some(read => read.query === 'origin/main')),
+    'branch search uses diffBases');
+  assert.ok(await page.evaluate(() => window.__workbenchProbeForge.commitReads.some(read => read.base === 'refs/remotes/origin/main')),
+    'commit options use localCommits for the selected base');
+  const optionsBeforeRefresh = await page.evaluate(() => ({ bases: window.__workbenchProbeForge.baseReads.length,
+    commits: window.__workbenchProbeForge.commitReads.length }));
+  await comparison.click();
+  await page.evaluate(() => window.dispatchEvent(new Event('workbench-probe-forge-update')));
+  await compactTools.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.waitForFunction(before => window.__workbenchProbeForge.baseReads.length > before.bases
+    && window.__workbenchProbeForge.commitReads.length > before.commits, optionsBeforeRefresh);
+  await compact.getByText('COMMIT_RANGE_MARKER_0', { exact: true }).waitFor();
+  await comparison.click();
+  assert.equal(await baseSearch.inputValue(), 'origin/main', 'Refresh preserves the branch search query');
+  assert.equal(await baseSelect.inputValue(), 'refs/remotes/origin/main', 'Refresh preserves the explicit base');
+  assert.equal(await commitsSelect.inputValue(), 'a'.repeat(40), 'Refresh preserves the real selected commit');
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-wb-compact-changes] select[aria-label="Commits"] option')]
+    .some(option => option.textContent.includes('Fixture latest change r1')),
+    undefined, { timeout: 4000 });
+
+  // Old options deliberately settle after a same-session checkout change. They
+  // must neither restore that checkout's selected scope nor overwrite new data.
+  await page.evaluate(() => { window.__workbenchProbeForge.holdOptions = true; });
+  await baseSearch.fill('no-such-base');
+  await page.waitForFunction(() => window.__workbenchProbeForge.pendingOptions.length >= 2);
+  const optionsBeforeCheckout = await page.evaluate(() => ({ bases: window.__workbenchProbeForge.baseReads.length,
+    commits: window.__workbenchProbeForge.commitReads.length }));
+  await page.evaluate(() => {
+    window.__workbenchProbeForge.holdOptions = false;
+    window.__workbenchProbeForge.roots['workbench-test-beta'] = '/workbench-fixture-changed-checkout';
+  });
+  await comparison.click();
+  await compactTools.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await longDiff.waitFor();
+  await page.waitForFunction(before => window.__workbenchProbeForge.baseReads.length > before.bases
+    && window.__workbenchProbeForge.commitReads.length > before.commits, optionsBeforeCheckout);
+  await comparison.click();
+  assert.equal(await baseSelect.inputValue(), '', 'a different checkout resets its previous explicit base');
+  assert.equal(await commitsSelect.inputValue(), '', 'a different checkout resets its previous commit');
+  await baseSearch.fill('origin/main');
+  await baseSelect.locator('option[value="refs/remotes/origin/main"]').waitFor({ state: 'attached' });
+  await page.evaluate(async () => {
+    window.__workbenchProbeForge.releaseOptions();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await baseSelect.locator('option[value="refs/remotes/origin/main"]').count(), 1,
+    'late old-checkout options do not overwrite current results');
+  await baseSearch.fill('');
+  await comparison.click();
+  await page.evaluate(() => { delete window.__workbenchProbeForge.roots['workbench-test-beta']; });
+  await compactTools.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await longDiff.waitFor();
+  await comparison.click();
+  await comparison.click();
+  await assertCompactFirstScreen('automatic comparison restored');
   const assertLongEndReachable = async (marker, label) => {
     const measured = await longDiff.evaluate((region, marker) => {
       const code = [...region.querySelectorAll('code')].find(code => code.textContent.endsWith(marker));
@@ -2081,10 +2193,19 @@ try {
   assert.deepEqual(await longDiff.locator('code').first().evaluate(code => {
     const style = getComputedStyle(code); return [style.fontSize, style.lineHeight, style.fontFamily.includes('monospace')];
   }), ['12px', '20px', true], 'compact code retains its scoped monospace density');
+  await filterButton.click();
   await filterFiles.fill('PREVIOUS');
   assert.equal(await compact.locator('[data-compact-file]').count(), 1, 'case-insensitive filtering includes the previous rename path');
   await compactFile('src/second.ts').getByText('second new', { exact: true }).waitFor();
   await assertCompactFirstScreen('filtered totals still describe the full comparison');
+  assert.equal(await filterButton.getAttribute('aria-pressed'), 'true', 'nonempty filtering has an active-state indicator');
+  await filterButton.click();
+  assert.equal(await filterFiles.count(), 0);
+  assert.equal(await filterButton.getAttribute('aria-pressed'), 'false');
+  assert.equal(await compact.locator('[data-compact-file]').count(), 5,
+    'closing the filter clears its query instead of silently retaining a filtered comparison');
+  await filterButton.click();
+  assert.equal(await filterFiles.inputValue(), '', 'reopened filter has no hidden query');
   await filterFiles.fill('missing-compact-fixture');
   await compact.getByText('No matching files', { exact: true }).waitFor();
   await filterFiles.fill('');
@@ -2110,7 +2231,10 @@ try {
   const changedStorageKeys = await page.evaluate(before => Object.keys(localStorage)
     .filter(key => localStorage.getItem(key) !== before[key]), storageBeforeViewed);
   assert.deepEqual(changedStorageKeys, ['dsh-workbench.compact-viewed.v1'], 'Viewed changes only plugin-owned preview storage');
+  await more.click();
   await compact.getByText('Saved only for this preview, not native review.', { exact: true }).first().waitFor();
+  await more.click();
+  await filterButton.click();
   await page.evaluate(() => window.dispatchEvent(new Event('workbench-probe-forge-update')));
   await compactTools.getByRole('button', { name: 'Refresh', exact: true }).click();
   await longFile.getByText('REFRESHED_DIFF_MARKER', { exact: true }).waitFor();
@@ -2125,7 +2249,7 @@ try {
     const palette = await compact.evaluate(panel => {
       const color = selector => getComputedStyle(panel.querySelector(selector)).color;
       return { text: getComputedStyle(panel).color, fill: getComputedStyle(panel).backgroundColor,
-        added: color('.wb-compact-repo b'), deleted: color('.wb-compact-repo em'),
+        added: color('.wb-compact-pill b'), deleted: color('.wb-compact-pill em'),
         addFill: getComputedStyle(panel.querySelector('[data-line="added"]')).backgroundColor,
         delFill: getComputedStyle(panel.querySelector('[data-line="deleted"]')).backgroundColor };
     });
@@ -2159,7 +2283,7 @@ try {
   await changesCheckout.click();
   await longDiff.waitFor();
   assert.equal(await viewed.isChecked(), true, 'the preview-owned mark survives close and reopen');
-  assert.equal(await split.getAttribute('aria-pressed'), 'true', 'a retained compact tab preserves its selected mode');
+  assert.equal(await mode.getAttribute('aria-pressed'), 'true', 'a retained compact tab preserves its selected mode');
   await openSummarySession(alpha, 'Workbench alpha', 'workbench-test-alpha');
   assert.equal(await compact.isVisible(), false, 'switching sessions never shows beta’s retained preview');
   await closeRestoredRightRail();
@@ -2171,6 +2295,33 @@ try {
   }
   await longDiff.waitFor();
   assert.equal(await viewed.isChecked(), true, 'returning to the original session restores its own Viewed mark');
+  await page.evaluate(() => { window.__workbenchProbeForge.large = true; });
+  await compactTools.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await compact.getByRole('combobox', { name: 'All files', exact: true }).locator('option[value="large/file-23.ts"]').waitFor({ state: 'attached' });
+  assert.equal(await compact.locator('[data-compact-file]').count(), 1,
+    'large comparisons render only the selected file, not thousands of hidden rows');
+  await compact.getByRole('combobox', { name: 'All files', exact: true }).selectOption('large/file-12.ts');
+  await compact.getByText('LARGE_DIFF_MARKER_12', { exact: true }).waitFor();
+  assert.equal(await compact.locator('[data-compact-file]').count(), 1);
+  const largeScroll = compact.locator('.wb-compact-scroll');
+  assert.ok(await largeScroll.evaluate(element => {
+    element.scrollTop = element.scrollHeight; return element.scrollTop;
+  }) > 1000, 'the selected fixture contains genuinely scrollable multi-hunk content');
+  await compact.getByRole('button', { name: 'Next file', exact: true }).click();
+  await compact.getByText('LARGE_DIFF_MARKER_13', { exact: true }).waitFor();
+  assert.equal(await largeScroll.evaluate(element => element.scrollTop), 0,
+    'Next starts the next long file at its beginning, not the previous file bottom');
+  await largeScroll.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await compact.getByRole('button', { name: 'Previous file', exact: true }).click();
+  await compact.getByText('LARGE_DIFF_MARKER_12', { exact: true }).waitFor();
+  assert.equal(await largeScroll.evaluate(element => element.scrollTop), 0,
+    'Previous also resets the selected long file to its beginning');
+  await page.evaluate(() => { window.__workbenchProbeForge.large = false; });
+  await compactTools.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await longDiff.waitFor();
+  assert.equal(await compact.locator('[data-compact-file]').count(), 5,
+    'small comparisons restore continuous multi-file rendering');
+  await more.click();
   await compactTools.getByRole('button', { name: 'Comments & change requests', exact: true }).click();
   await right.getByText('Fixture native review body', { exact: true }).waitFor();
   assert.equal(await compact.isVisible(), false, 'review fallback selects the native review tab, not the keepMounted preview');
@@ -2187,7 +2338,7 @@ try {
   await right.locator('[data-sidebar-right-toggle]:visible').click();
   await right.waitFor({ state: 'detached' });
   await dockedSummary.waitFor();
-  console.log('PASS Summary compact Changes: Unified/Split, wrap and full long-line scroll, base/totals, filter, metadata, refresh, own Viewed, theme/narrow fits, session/reopen and unchanged native fallbacks.');
+  console.log('PASS Summary compact Changes: compact default chrome, public scope/base/commit comparisons, large-diff selected-file navigation, Unified/Split, wrap and full long-line scroll, base/totals, filter, metadata, refresh, own Viewed, theme/narrow fits, session/reopen and unchanged native fallbacks.');
   assert.equal(await overlaySummary.isVisible(), false, 'restoring width switches to dock, not the temporary overlay');
   assert.equal(await summaryTask.evaluate(row => row.localName), 'button', 'official Scheduled detail is available in the packaged host');
   await summaryTask.press('Enter');

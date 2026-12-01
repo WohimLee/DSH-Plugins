@@ -19,13 +19,37 @@ export interface CompactFile {
 }
 export interface CompactDiff { readonly base: string | null; readonly files: readonly CompactFile[]; readonly omitted: number }
 export interface CompactPanelFrame {
-  readonly checkout: { readonly state: 'ready'; readonly checkout: { readonly root: string; readonly branch: string | null } }
+  readonly checkout: { readonly state: 'ready'; readonly checkout: { readonly root: string; readonly branch: string | null; readonly commit?: string | null } }
     | { readonly state: 'pending' | 'none' | 'failed' };
   readonly local: unknown;
 }
+export type CompactScope =
+  | { readonly kind: 'branch'; readonly base: string | null; readonly commits: { readonly from: string; readonly to: string } | null }
+  | { readonly kind: 'uncommitted' | 'unstaged' | 'staged' };
+export const automaticCompactScope: CompactScope = { kind: 'branch', base: null, commits: null };
+export interface CompactBases {
+  readonly automatic: { readonly name: string; readonly worktree: boolean } | null;
+  readonly remote: readonly { readonly ref: string; readonly name: string }[];
+  readonly local: readonly { readonly ref: string; readonly name: string }[];
+}
+export interface CompactCommits {
+  readonly headSha: string;
+  readonly commits: readonly { readonly sha: string; readonly parent: string | null; readonly title: string; readonly author: string | null; readonly authoredAt: string }[];
+  readonly truncated: boolean;
+}
+export function compactScopeIdentity(sessionId: string, root: string, base: string | null, scope: CompactScope): string {
+  return JSON.stringify([sessionId, root, base, scope]);
+}
+export function compactFileWindow(files: readonly CompactFile[], path?: string) {
+  const large = files.length > 20 || files.reduce((sum, file) => sum + file.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0), 0) > 4000;
+  const selected = Math.max(0, files.findIndex(file => file.path === path));
+  return { large, selected, files: large ? files.slice(selected, selected + 1) : files };
+}
 export interface CompactForgePanel {
   follow(sessionId: string, signal: AbortSignal): AsyncIterable<CompactPanelFrame> & { dispose(): void };
-  localDiff(sessionId: string, scope: { kind: 'branch'; base: null; commits: null }, signal: AbortSignal): Promise<RemoteResult<CompactDiff>>;
+  localDiff(sessionId: string, scope: CompactScope, signal: AbortSignal): Promise<RemoteResult<CompactDiff>>;
+  diffBases(sessionId: string, query: string, signal: AbortSignal): Promise<RemoteResult<CompactBases>>;
+  localCommits(sessionId: string, base: string | null, signal: AbortSignal): Promise<RemoteResult<CompactCommits>>;
   refresh(sessionId: string, signal: AbortSignal): Promise<RemoteResult<void>>;
 }
 export interface CompactForgeConnection { readonly panel: CompactForgePanel }
@@ -47,13 +71,13 @@ export function compactForgeConnectionSource(ctx: Context): HostObservable<Compa
 }
 
 export type CompactSnapshot =
-  | { state: 'loading'; root?: string }
+  | { state: 'loading'; root?: string; branch?: string | null; commit?: string | null }
   | { state: 'unavailable' | 'failed' }
-  | { state: 'ready'; root: string; branch: string | null; diff: CompactDiff };
+  | { state: 'ready'; root: string; branch: string | null; commit?: string | null; diff: CompactDiff };
 
 /** Reinspect a followed panel before reading its latest baseline. Refresh is ineffective on an unfollowed Session. */
 export async function refreshCompactChanges(connection: CompactForgeConnection, sessionId: string, signal: AbortSignal,
-  publish: (snapshot: CompactSnapshot) => void): Promise<void> {
+  publish: (snapshot: CompactSnapshot) => void, scope: CompactScope = automaticCompactScope): Promise<void> {
   if (signal.aborted) return;
   const held = connection.panel.follow(sessionId, signal);
   let disposed = false;
@@ -72,7 +96,7 @@ export async function refreshCompactChanges(connection: CompactForgeConnection, 
     await observeCompactChanges(connection, sessionId, signal, snapshot => {
       dispose();
       publish(snapshot);
-    });
+    }, scope);
   } catch {
     if (!signal.aborted) publish({ state: 'failed' });
   } finally {
@@ -83,12 +107,13 @@ export async function refreshCompactChanges(connection: CompactForgeConnection, 
 
 /** Follow checkout changes and cancel obsolete reads immediately, including reads that ignore abort until settlement. */
 export async function observeCompactChanges(connection: CompactForgeConnection, sessionId: string, signal: AbortSignal,
-  publish: (snapshot: CompactSnapshot) => void): Promise<void> {
+  publish: (snapshot: CompactSnapshot) => void, scope: CompactScope = automaticCompactScope): Promise<void> {
   if (signal.aborted) return;
   const stream = connection.panel.follow(sessionId, signal);
   let read: AbortController | undefined;
   let generation = 0;
   let shownRoot: string | undefined;
+  let checkoutIdentity: string | undefined;
   let disposed = false;
   const dispose = () => { if (!disposed) { disposed = true; stream.dispose(); } read?.abort(); };
   signal.addEventListener('abort', dispose, { once: true });
@@ -103,16 +128,19 @@ export async function observeCompactChanges(connection: CompactForgeConnection, 
         publish({ state: frame.checkout.state === 'pending' ? 'loading' : frame.checkout.state === 'failed' ? 'failed' : 'unavailable' });
         continue;
       }
-      const { root, branch } = frame.checkout.checkout;
+      const { root, branch, commit } = frame.checkout.checkout;
       const request = new AbortController();
       read = request;
-      if (shownRoot !== root) publish({ state: 'loading', root });
+      const identity = JSON.stringify([root, branch, commit]);
+      if (shownRoot !== root || checkoutIdentity !== identity) publish({ state: 'loading', root, branch, ...(commit !== undefined ? { commit } : {}) });
+      checkoutIdentity = identity;
+      if (signal.aborted) break;
       const accept = () => !signal.aborted && !request.signal.aborted && current === generation;
       // Do not await here: a directory/session change must invalidate an in-flight Git read immediately.
-      void connection.panel.localDiff(sessionId, { kind: 'branch', base: null, commits: null }, request.signal).then(result => {
+      void connection.panel.localDiff(sessionId, scope, request.signal).then(result => {
         if (accept()) {
           shownRoot = result.ok ? root : undefined;
-          publish(result.ok ? { state: 'ready', root, branch, diff: result.value } : { state: 'failed' });
+          publish(result.ok ? { state: 'ready', root, branch, ...(commit !== undefined ? { commit } : {}), diff: result.value } : { state: 'failed' });
         }
       }, () => { if (accept()) publish({ state: 'failed' }); });
     }

@@ -1,0 +1,260 @@
+// Real Git + official public Forge service proof. No fake forgePanel, HTTP diff
+// routes, model turns, external remotes, global Git config, or daily profile.
+// Run: DSH_TEST_ARTIFACT=/absolute/dsh-workbench.tgz node tests/real-changes-host.mjs
+// Optional DSH_TEST_ARTIFACTS saves the real service JSON and UI screenshot.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve, relative } from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium } from 'playwright-core';
+import { stringify } from 'yaml';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+const cli = resolve(process.env.DSH_TEST_CLI ?? join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'));
+const cliRequire = createRequire(await realpath(cli));
+const publicForge = cliRequire.resolve('@deepseek-ai/dsh-experimental-client-ui-forge');
+const { ForgePanelController } = await import(pathToFileURL(publicForge));
+assert.equal(typeof ForgePanelController, 'function', 'public package exports the real service');
+const artifact = process.env.DSH_TEST_ARTIFACT && resolve(process.env.DSH_TEST_ARTIFACT);
+const temp = await mkdtemp(join(tmpdir(), 'dsh-real-changes-'));
+const home = join(temp, 'isolated-profile');
+const repo = join(temp, 'real-repo');
+await mkdir(home); await mkdir(repo);
+// Do not inherit account keys, DSH profile paths, telemetry, or proxy settings.
+const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, DSH_HOME: home,
+  TMPDIR: process.env.TMPDIR ?? tmpdir(), SYSTEMROOT: process.env.SYSTEMROOT,
+  CI: 'true', NO_COLOR: '1', npm_config_offline: 'true', DSH_PERMISSION_MODE: 'danger-full-access',
+  DSH_TELEMETRY_MODE: 'OFF', SSH_CONNECTION: '127.0.0.1 1 127.0.0.1 2',
+  GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(temp, 'no-global-git-config') };
+const children = new Set();
+function run(command, args, cwd = temp) {
+  return new Promise((accept, reject) => {
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    children.add(child);
+    let output = '';
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-50000); });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 120000);
+    child.once('error', reject);
+    child.once('close', code => { clearTimeout(timer); children.delete(child);
+      code === 0 ? accept(output) : reject(new Error(`${command} ${args.join(' ')} exited ${code}\n${output}`)); });
+  });
+}
+const command = args => run(process.execPath, [cli, ...args]);
+const git = args => run('git', ['-c', 'user.name=Real Diff Test', '-c', 'user.email=real-diff@example.invalid',
+  '-c', 'core.hooksPath=/dev/null', ...args], repo);
+async function waitFor(read, label, ms = 60000) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    const value = await read(); if (value) return value;
+    await new Promise(accept => setTimeout(accept, 100));
+  }
+  throw new Error(`Timeout: ${label}`);
+}
+let host, browser;
+let hostLog = '';
+let report;
+try {
+  await git(['init', '--initial-branch=main']);
+  for (const name of ['committed.txt', 'staged.txt', 'unstaged.txt', 'mixed.txt']) await writeFile(join(repo, name), `${name}: before\n`);
+  for (let index = 0; index < 22; index++) await writeFile(join(repo, `large-${String(index).padStart(2, '0')}.txt`), 'before\n');
+  await git(['add', '.']); await git(['commit', '-m', 'base']);
+  const baseSha = (await git(['rev-parse', 'HEAD'])).trim();
+  await git(['switch', '-c', 'feature/real-compact-preview']);
+  await writeFile(join(repo, 'committed.txt'), 'committed.txt: branch change\n');
+  await git(['add', 'committed.txt']); await git(['commit', '-m', 'tracked branch change']);
+  const headSha = (await git(['rev-parse', 'HEAD'])).trim();
+  // A local remote-tracking ref supplies automatic comparison without a URL or fetch.
+  await git(['remote', 'add', 'origin', join(temp, 'never-contacted-local-origin')]);
+  await git(['update-ref', 'refs/remotes/origin/main', baseSha]);
+  await git(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main']);
+  await writeFile(join(repo, 'staged.txt'), 'staged.txt: staged change\n');
+  await writeFile(join(repo, 'mixed.txt'), 'mixed.txt: index version\n');
+  await git(['add', 'staged.txt', 'mixed.txt']);
+  await writeFile(join(repo, 'mixed.txt'), 'mixed.txt: working tree version\n');
+  await writeFile(join(repo, 'unstaged.txt'), 'unstaged.txt: unstaged change\n');
+  for (let index = 0; index < 22; index++) await writeFile(join(repo, `large-${String(index).padStart(2, '0')}.txt`), 'after\n');
+  const status = await git(['status', '--porcelain=v1']);
+  assert.match(status, /MM mixed.txt/);
+  assert.match(status, /M  staged.txt/);
+  assert.match(status, / M unstaged.txt/);
+  const runtimeVersion = (await command(['--version'])).trim();
+  if (artifact) await command(['plugin', '--profile', 'web', 'add', artifact]);
+  const probe = join(temp, 'real-service-probe.mjs');
+  const output = join(temp, 'real-service-results.json');
+  await writeFile(probe, `
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { ForgePanelController } from ${JSON.stringify(pathToFileURL(publicForge).href)};
+export const inject = ['workspaceController', 'sessionController', 'agents', 'forgePanel'];
+export async function apply(ctx) {
+  try {
+    assert.ok(ctx.forgePanel instanceof ForgePanelController, 'official public service, not a test substitute');
+    const { workspace } = await ctx.workspaceController.create({ path: ${JSON.stringify(repo)} });
+    const sessionId = 'real-compact-preview';
+    await ctx.sessionController.create({ workspaceId: workspace.workspaceId, sessionId });
+    const session = ctx.agents.get(sessionId).session;
+    // Populate a completed local history without sending an inbox/model request.
+    session.append([['turn/start', { turn: 1 }], ['turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } }]]);
+    await ctx.sessionController.rename({ sessionId, title: 'Real Git compact preview' });
+    const signal = AbortSignal.timeout(45000);
+    const scopes = {
+      automatic: { kind: 'branch', base: null, commits: null },
+      named: { kind: 'branch', base: 'refs/heads/main', commits: null },
+      commit: { kind: 'branch', base: 'refs/heads/main', commits: { from: ${JSON.stringify(headSha)}, to: ${JSON.stringify(headSha)} } },
+      uncommitted: { kind: 'uncommitted' }, staged: { kind: 'staged' }, unstaged: { kind: 'unstaged' },
+    };
+    const diffs = {};
+    for (const [key, scope] of Object.entries(scopes)) diffs[key] = await ctx.forgePanel.localDiff(session, scope, signal);
+    const names = diff => diff.files.map(file => file.path).sort();
+    const large = Array.from({ length: 22 }, (_, index) => 'large-' + String(index).padStart(2, '0') + '.txt');
+    assert.deepEqual(names(diffs.automatic), ['committed.txt', ...large, 'mixed.txt', 'staged.txt', 'unstaged.txt'].sort());
+    assert.deepEqual(names(diffs.named), names(diffs.automatic));
+    assert.deepEqual(names(diffs.commit), ['committed.txt']);
+    assert.deepEqual(names(diffs.staged), ['mixed.txt', 'staged.txt']);
+    assert.deepEqual(names(diffs.unstaged), [...large, 'mixed.txt', 'unstaged.txt'].sort());
+    assert.deepEqual(names(diffs.uncommitted), [...large, 'mixed.txt', 'staged.txt', 'unstaged.txt'].sort());
+    const expectedCounts = { automatic: 26, named: 26, commit: 1, staged: 2, unstaged: 24, uncommitted: 25 };
+    for (const [key, diff] of Object.entries(diffs)) {
+      assert.equal(diff.omitted, 0);
+      assert.equal(diff.files.length, expectedCounts[key]);
+      assert.equal(diff.files.reduce((sum, file) => sum + file.additions, 0), expectedCounts[key]);
+      assert.equal(diff.files.reduce((sum, file) => sum + file.deletions, 0), expectedCounts[key]);
+      assert.ok(diff.files.every(file => file.status === 'modified' && !file.untracked && file.hunks.length > 0));
+    }
+    const mixed = key => diffs[key].files.find(file => file.path === 'mixed.txt').hunks.flatMap(hunk => hunk.lines);
+    assert.ok(mixed('staged').includes('+mixed.txt: index version'));
+    assert.ok(mixed('unstaged').includes('-mixed.txt: index version'));
+    assert.ok(mixed('unstaged').includes('+mixed.txt: working tree version'));
+    const bases = await ctx.forgePanel.diffBases(session, '', signal);
+    assert.ok(bases.local.some(branch => branch.ref === 'refs/heads/main'));
+    const commits = await ctx.forgePanel.localCommits(session, 'refs/heads/main', signal);
+    assert.equal(commits.commits.length, 1);
+    assert.equal(commits.commits[0].sha, ${JSON.stringify(headSha)});
+    await writeFile(${JSON.stringify(output)}, JSON.stringify({ ok: true, sessionId, workspaceId: workspace.workspaceId,
+      service: ctx.forgePanel.constructor.name, scopes, diffs, bases, commits }, null, 2));
+  } catch (error) { await writeFile(${JSON.stringify(output)}, JSON.stringify({ ok: false, error: error.stack })); }
+}
+`);
+  const patch = join(temp, 'real-forge.patch.yml');
+  await writeFile(patch, stringify([
+    { id: 'session-telemetry-otel', disabled: true }, { id: 'desktop-product-telemetry', disabled: true },
+    { id: 'session-title-llm', disabled: true }, { id: 'llm-deepseek-account', disabled: true },
+    { insert: [
+      { id: 'real-forge', name: '@deepseek-ai/dsh-experimental-forge' },
+      { id: 'real-forge-session', name: '@deepseek-ai/dsh-experimental-forge-session' },
+      { id: 'real-forge-panel', name: '@deepseek-ai/dsh-experimental-client-ui-forge' },
+      { id: 'real-service-proof', name: pathToFileURL(probe).href },
+    ] },
+  ]));
+  host = spawn(process.execPath, [cli, 'web', '--patch', patch, '--port', '0', '--no-open'],
+    { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  children.add(host);
+  const closed = new Promise(accept => host.once('close', accept));
+  host.closed = closed;
+  for (const stream of [host.stdout, host.stderr]) stream.on('data', data => { hostLog = (hostLog + data).slice(-70000); });
+  report = await waitFor(async () => {
+    if (host.exitCode !== null) throw new Error(`Host exited ${host.exitCode}\n${hostLog}`);
+    try { return JSON.parse(await readFile(output, 'utf8')); } catch { return null; }
+  }, 'official Forge service output');
+  assert.ok(report.ok, report.error);
+  report = { ...report, runtimeVersion, publicForge, baseSha, headSha, status, artifact,
+    network: 'No network remotes/fetch/model requests; telemetry/title LLM disabled; package installation offline' };
+  console.log('REAL_FORGE_SERVICE', JSON.stringify(Object.fromEntries(Object.entries(report.diffs).map(([key, diff]) =>
+    [key, { base: diff.base, files: diff.files.length, added: diff.files.reduce((sum, file) => sum + file.additions, 0),
+      deleted: diff.files.reduce((sum, file) => sum + file.deletions, 0), omitted: diff.omitted }]))));
+  if (process.env.DSH_TEST_ARTIFACTS) {
+    await mkdir(process.env.DSH_TEST_ARTIFACTS, { recursive: true });
+    await writeFile(join(process.env.DSH_TEST_ARTIFACTS, 'real-forge-service.json'), JSON.stringify(report, null, 2));
+  }
+  if (artifact) {
+    const url = await waitFor(async () => {
+      const urls = [...hostLog.matchAll(/http:\/\/127\.0\.0\.1:\d+[^\s\u001b]*/g)].map(match => new URL(match[0]));
+      const candidate = urls.find(value => value.search) ?? urls[0];
+      if (!candidate) return null;
+      try { const response = await fetch(candidate, { signal: AbortSignal.timeout(1000) }); await response.body?.cancel(); return response.status < 500 && candidate.href; } catch { return null; }
+    }, 'isolated host URL');
+    browser = await chromium.launch({ headless: true, ...(process.env.DSH_TEST_BROWSER_EXECUTABLE
+      ? { executablePath: process.env.DSH_TEST_BROWSER_EXECUTABLE } : { channel: 'chrome' }) });
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, locale: 'en-US', colorScheme: 'dark' });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+    await page.goto(url);
+    await page.locator('html[data-dsh-workbench="true"]').waitFor();
+    const preview = page.getByRole('button', { name: /Continue|继续/, exact: true });
+    await preview.waitFor({ state: 'visible' });
+    await preview.click();
+    const signIn = page.getByRole('dialog').filter({ hasText: 'Get started' });
+    await signIn.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
+    if (await signIn.isVisible()) await signIn.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.locator('[data-row-key="session:real-compact-preview"]').click();
+    // Open through the actual Summary checkout entry, never a test-only client provider.
+    const summary = page.getByRole('button', { name: /summary/i });
+    await summary.waitFor({ state: 'visible' });
+    if (await summary.getAttribute('aria-expanded') !== 'true') await summary.click();
+    const changes = page.locator('[data-workbench-summary]');
+    await changes.waitFor({ state: 'visible', timeout: 15000 });
+    const button = changes.locator('[data-summary-checkout-root]');
+    await button.click();
+    const compact = page.locator('[data-wb-compact-changes]');
+    await compact.waitFor({ state: 'visible' });
+    await compact.locator('[data-compact-file="committed.txt"]').waitFor();
+    const allFiles = compact.getByRole('combobox', { name: 'All files', exact: true });
+    assert.equal(await allFiles.locator('option').count(), 26);
+    assert.equal(await compact.locator('[data-compact-file]').count(), 1, '>20 files renders just one real file at a time');
+    await allFiles.selectOption('unstaged.txt');
+    await compact.locator('[data-compact-file="unstaged.txt"]').waitFor();
+    const text = await compact.innerText();
+    assert.match(text, /\+26/); assert.match(text, /[−-]26/);
+    const snapshots = { automatic: text };
+    const comparison = compact.locator('.wb-compact-comparison');
+    await comparison.locator('summary').click();
+    await waitFor(async () => await compact.getByRole('combobox', { name: 'Base', exact: true }).locator('option[value="refs/heads/main"]').count(), 'real named base option');
+    await compact.getByRole('combobox', { name: 'Base', exact: true }).selectOption('refs/heads/main');
+    await waitFor(async () => (await compact.locator('.wb-compact-identity').textContent()).endsWith('→ main'), 'named base result');
+    snapshots.named = await compact.innerText();
+    await compact.getByRole('combobox', { name: 'Commits', exact: true }).selectOption(headSha);
+    await waitFor(async () => await allFiles.locator('option').count() === 1, 'real selected commit');
+    assert.equal(await compact.locator('.wb-compact-toolbar .wb-compact-counts').textContent(), '+1 −1');
+    await compact.locator('[data-compact-file="committed.txt"]').waitFor();
+    snapshots.commit = await compact.innerText();
+    for (const [scope, count] of [['staged', 2], ['unstaged', 24], ['uncommitted', 25]]) {
+      await compact.getByRole('combobox', { name: 'Comparison', exact: true }).selectOption(scope);
+      await waitFor(async () => await allFiles.locator('option').count() === count, `${scope} real UI count`);
+      const counts = await compact.locator('.wb-compact-toolbar .wb-compact-counts').textContent();
+      assert.equal(counts, `+${count} −${count}`);
+      snapshots[scope] = await compact.innerText();
+    }
+    await compact.getByRole('combobox', { name: 'Comparison', exact: true }).selectOption('branch');
+    await waitFor(async () => await allFiles.locator('option').count() === 26, 'restore full real branch');
+    await comparison.locator('summary').click();
+    report.ui = { text, snapshots, errors, largeFileWindow: { totalFiles: 26, renderedFiles: 1 } };
+    assert.deepEqual(errors, []);
+    if (process.env.DSH_TEST_ARTIFACTS) {
+      await page.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'real-compact-preview.png'), fullPage: true });
+      await writeFile(join(process.env.DSH_TEST_ARTIFACTS, 'real-forge-service.json'), JSON.stringify(report, null, 2));
+    }
+    console.log('REAL_COMPACT_UI', JSON.stringify(report.ui));
+  }
+  console.log(`PASS official Forge ${runtimeVersion}: real tracked Git changes, named/automatic base, selected commit, staged/unstaged, and 26-file comparison`);
+} catch (error) {
+  console.error(hostLog);
+  throw error;
+} finally {
+  await browser?.close();
+  for (const child of children) {
+    if (child.exitCode === null) {
+      child.kill('SIGTERM');
+      const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
+      await (child.closed ?? new Promise(accept => child.once('close', accept)));
+      clearTimeout(timer);
+    }
+  }
+  // Resolve and check the unique owned path before recursive cleanup.
+  const owned = await realpath(temp);
+  assert.ok(relative(await realpath(tmpdir()), owned).startsWith('dsh-real-changes-'));
+  await rm(owned, { recursive: true, force: true });
+}

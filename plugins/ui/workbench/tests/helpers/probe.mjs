@@ -349,7 +349,13 @@ return {inject:['slots','sidebarRightTabs'],apply(ctx){
       const reads = [];
       const changed = () => { revision++; };
       window.addEventListener('workbench-probe-forge-update', changed);
-      window.__workbenchProbeForge = { reads, refreshes: [] };
+      window.__workbenchProbeForge = { reads, refreshes: [], baseReads: [], commitReads: [], large: false,
+         roots: {}, holdOptions: false, pendingOptions: [],
+         releaseOptions() { for (const resolve of this.pendingOptions.splice(0)) resolve(); } };
+       const settleOptions = async value => {
+         if (window.__workbenchProbeForge.holdOptions) await new Promise(resolve => window.__workbenchProbeForge.pendingOptions.push(resolve));
+         return { ok: true, value };
+       };
       const file = (path, patch = {}) => ({ path, previousPath: null, status: 'modified', binary: false,
         oversized: false, untracked: false, additions: 0, deletions: 0, digest: path + ':stable',
         hunks: [], layer: 'implementation', ...patch });
@@ -367,10 +373,54 @@ return {inject:['slots','sidebarRightTabs'],apply(ctx){
         file('docs/renamed.md', { previousPath: 'docs/original.md', status: 'renamed' }),
         file('generated/oversized.txt', { status: 'added', oversized: true, untracked: true }),
       ] });
-     const release = ctx.provide('remote.forgePanel', {
+     // Distinct paths, totals and markers detect reading the wrong comparison.
+      const fromSha = 'a'.repeat(40), headSha = 'b'.repeat(40);
+      const scopedDiff = scope => {
+        if (!scope || typeof scope !== 'object') throw new Error('Missing localDiff scope');
+        if (!['branch', 'uncommitted', 'unstaged', 'staged'].includes(scope.kind)) throw new Error('Invalid localDiff kind');
+        if (scope.kind === 'branch') {
+          if (!Object.hasOwn(scope, 'base') || !Object.hasOwn(scope, 'commits')) throw new Error('Incomplete branch scope');
+          if (scope.base !== null && !['refs/remotes/origin/main', 'refs/heads/main'].includes(scope.base)) throw new Error('Invalid branch base');
+          if (scope.commits && (![fromSha, headSha].includes(scope.commits.from) || ![fromSha, headSha].includes(scope.commits.to))) throw new Error('Invalid commit range');
+        } else if (Object.keys(scope).some(key => key !== 'kind')) throw new Error('Unexpected non-branch scope field');
+        const base = scope.kind === 'branch' ? scope.base ?? 'origin/workbench-fixture-base' : null;
+        const marker = scope.kind !== 'branch' ? scope.kind.toUpperCase()
+          : scope.commits ? 'COMMIT_RANGE' : scope.base ? 'EXPLICIT_BASE' : null;
+        if (marker) {
+          const count = scope.kind === 'staged' ? 2 : scope.kind === 'unstaged' ? 3 : scope.kind === 'uncommitted' ? 4 : scope.commits ? 2 : 1;
+          return { base, omitted: 0, files: Array.from({ length: count }, (_, index) =>
+            file('scope/' + marker.toLowerCase() + '-' + index + '.ts', { additions: index + 1, deletions: 1,
+              digest: marker + ':' + index, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1,
+                lines: ['-previous ' + marker, '+' + marker + '_MARKER_' + index] }] })) };
+        }
+        const result = diff();
+        if (window.__workbenchProbeForge.large) result.files.push(...Array.from({ length: 24 }, (_, index) =>
+          file('large/file-' + index + '.ts', { additions: 300, hunks: [0, 1].map(hunk => ({
+            oldStart: hunk * 200 + 1, oldLines: 0, newStart: hunk * 200 + 1, newLines: 150,
+            lines: Array.from({ length: 150 }, (_, line) => hunk === 0 && line === 0
+              ? '+LARGE_DIFF_MARKER_' + index : '+large file ' + index + ' hunk ' + hunk + ' line ' + line),
+          })) })));
+        return result;
+      };
+      const release = ctx.provide('remote.forgePanel', {
+        async diffBases(sessionId, query, signal) {
+          window.__workbenchProbeForge.baseReads.push({ sessionId, query, aborted: signal.aborted, revision });
+          const match = item => item.name.toLowerCase().includes(query.toLowerCase());
+          return settleOptions({ automatic: { name: 'origin/workbench-fixture-base', worktree: false },
+            remote: [{ ref: 'refs/remotes/origin/main', name: 'origin/main' }].filter(match),
+            local: [{ ref: 'refs/heads/main', name: 'main' }].filter(match) });
+        },
+        async localCommits(sessionId, base, signal) {
+          window.__workbenchProbeForge.commitReads.push({ sessionId, base, aborted: signal.aborted, revision });
+          if (base !== null && !['refs/remotes/origin/main', 'refs/heads/main'].includes(base)) throw new Error('Invalid localCommits base');
+          return settleOptions({ headSha, truncated: false, commits: [
+            { sha: headSha, parent: fromSha, title: 'Fixture latest change r' + revision, author: 'Fixture', authoredAt: '2026-11-30T01:00:00Z' },
+            { sha: fromSha, parent: 'c'.repeat(40), title: 'Fixture earlier change r' + revision, author: 'Fixture', authoredAt: '2026-11-29T01:00:00Z' },
+          ] });
+        },
        async localDiff(sessionId, scope, signal) {
           reads.push({ sessionId, scope, aborted: signal.aborted, revision });
-          return { ok: true, value: diff() };
+          return { ok: true, value: scopedDiff(scope) };
         },
         async refresh(sessionId, signal) {
           window.__workbenchProbeForge.refreshes.push({ sessionId, aborted: signal.aborted });
@@ -381,7 +431,7 @@ return {inject:['slots','sidebarRightTabs'],apply(ctx){
          signal.addEventListener('abort', stopped.resolve, { once: true });
          return {
            async *[Symbol.asyncIterator]() {
-             const root = paths[sessionId];
+             const root = window.__workbenchProbeForge.roots[sessionId] ?? paths[sessionId];
              yield root ? { checkout:{state:'ready',checkout:{root,branch:'fixture/compact-preview'}},
                 local:{base:'origin/workbench-fixture-base',files:diff().files.map(({path,additions,deletions,binary})=>({path,additions,deletions,binary}))} }
                : { checkout:{state:'none'}, local:null };

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  compactLines, compactPairs, compactTotals, observeCompactChanges, refreshCompactChanges, readCompactViewed, writeCompactViewed,
+  compactScopeIdentity, compactFileWindow, compactLines, compactPairs, compactTotals, observeCompactChanges, refreshCompactChanges, readCompactViewed, writeCompactViewed,
 } from '../src/client/panels/compact-changes.ts';
 
 const flush = async () => { for (let index = 0; index < 8; index++) await Promise.resolve(); };
@@ -9,7 +9,7 @@ const deferred = () => { let resolve; const promise = new Promise(done => { reso
 const ready = root => ({ checkout: { state: 'ready', checkout: { root, branch: 'feature' } }, local: null });
 const diff = path => ({ base: 'origin/main', omitted: 0, files: [{ path, digest: path, additions: 2, deletions: 1 }] });
 
-function fixture() {
+function fixture(scope) {
   const frames = [], requests = [], snapshots = [];
   let wake, ended = false, disposed = 0;
   const stream = {
@@ -29,7 +29,7 @@ function fixture() {
       requests.push(request);
       return request.promise;
     },
-  } }, 'session-a', controller.signal, snapshot => snapshots.push(snapshot));
+  } }, 'session-a', controller.signal, snapshot => snapshots.push(snapshot), scope);
   return { requests, snapshots, controller, observing, get disposed() { return disposed; },
     push(frame) { frames.push(frame); wake?.(); },
   };
@@ -159,6 +159,33 @@ test('explicit refresh handles rejected remote calls as failure', async () => {
   await f.observing;
   assert.deepEqual(f.snapshots, [{ state: 'failed' }]);
   assert.equal(f.streams[0].disposed, true);
+});
+
+test('all public scopes and explicit commit selection reach localDiff without rewriting', async () => {
+  for (const scope of [{ kind: 'staged' }, { kind: 'unstaged' }, { kind: 'uncommitted' },
+    { kind: 'branch', base: 'refs/heads/release', commits: { from: 'a'.repeat(40), to: 'b'.repeat(40) } }]) {
+    const f = fixture(scope); f.push(ready('/one')); await flush();
+    assert.deepEqual(f.requests[0].scope, scope);
+    f.controller.abort(); await f.observing;
+  }
+});
+
+test('large diff window bounds rendered files while selection and totals stay accurate', () => {
+  const file = path => ({ ...diff(path).files[0], hunks: [] });
+  const files = Array.from({ length: 21 }, (_, index) => file(String(index)));
+  assert.equal(compactFileWindow(files).files.length, 1);
+  assert.equal(compactFileWindow(files, '20').files[0].path, '20');
+  assert.equal(compactFileWindow(files, 'missing').selected, 0);
+  assert.equal(compactFileWindow(files.slice(0, 20)).files.length, 20);
+  assert.equal(compactFileWindow([{ ...file('huge'), hunks: [{ lines: Array(4001).fill('+line') }] }]).large, true);
+  assert.deepEqual(compactTotals(files), { added: 42, deleted: 21 });
+});
+
+test('viewed identity separates scope, branch baseline and commit selection', () => {
+  const identity = scope => compactScopeIdentity('s', '/root', 'main', scope);
+  assert.notEqual(identity({ kind: 'staged' }), identity({ kind: 'unstaged' }));
+  assert.notEqual(identity({ kind: 'branch', base: null, commits: null }), identity({ kind: 'branch', base: 'refs/heads/main', commits: null }));
+  assert.notEqual(identity({ kind: 'branch', base: null, commits: null }), identity({ kind: 'branch', base: null, commits: { from: 'a', to: 'a' } }));
 });
 
 test('viewed marks are plugin-owned, source-isolated, bounded and fail safely', () => {
