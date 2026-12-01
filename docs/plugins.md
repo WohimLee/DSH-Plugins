@@ -24,7 +24,7 @@
 
 | 插件 | 版本 | 用途 | DSH | Web / Desktop / Headless |
 | --- | --- | --- | --- | --- |
-| [dsh-session-bridge](../plugins/automation/session-bridge/README.md) | 0.1.0 | 跨独立会话查找、读取、消息投递与进度跟进。 | 0.2.2-rc.5 | verified / unverified / unverified |
+| [dsh-session-bridge](../plugins/automation/session-bridge/README.md) | 0.1.1 | 跨独立会话查找、读取、消息投递与进度跟进。 | 0.2.2-rc.5 | verified / unverified / unverified |
 
 ## 界面与交互（ui）
 

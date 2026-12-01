@@ -5,7 +5,7 @@
   "surfaces": {
     "web": {
       "status": "verified",
-      "evidence": "2026-11-30 macOS / DSH 0.2.2-rc.5 / Node 26.4.0：同一候选tarball安装并启动标准Web，无挂载错误；真实Cordis/AgentLoop/Native工具链13项场景通过，跨进程冷恢复保留非默认preset、权限、模型和推理；验证active/idle投递、持久去重、只读非唤醒、策略拒绝与卸载清理。LLM仅合成适配器，无外部推理。命令 DSH_TEST_ARTIFACT_DIR=<tarball目录> pnpm --filter dsh-session-bridge test:host。"
+      "evidence": "2026-12-01 macOS / DSH 0.2.2-rc.5 / Node 26.4.0 / Chromium 158：0.1.1同一候选tarball真实隔离Host工具13场景及Client界面通过。Bridge独立与Workbench0.5.53组合，1440/460深浅主题、来源/展开/复制成功失败/记录时间、15px宿主文字、历史与新增持久流、缺失/归档来源、公开管理器热停用及移除回原生均通过，无页面异常。真实冷恢复仍保留preset/权限/模型/推理，通信去重/非唤醒与卸载不变；LLM合成无外部推理。证据 ~/.dsh-plugin-artifacts/relay-ui-candidate2-host-r2/relay-client-evidence.json；命令 DSH_TEST_ARTIFACT_DIR=<同包目录> pnpm --filter dsh-session-bridge test:host，组合另传DSH_TEST_WORKBENCH_ARTIFACT。仅验relay自身窄窗，不代表既有Workbench侧栏遮盖已修复。"
     },
     "desktop": {
       "status": "unverified"

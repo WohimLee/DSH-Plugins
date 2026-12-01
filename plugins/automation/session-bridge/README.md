@@ -23,6 +23,12 @@
 
 `session_send` 只返回收件箱接受情况，不代表对方已读、接单或完成。跟进时使用只读工具，而不是为了查询进度反复发消息唤醒目标。
 
+## 对话中的跨会话消息
+
+Web / Desktop 对话将本插件的消息显示为右对齐气泡：上方单独标明其他会话的 Agent 和真实来源会话，下方显示记录时间及复制操作。长文默认预览两行，可展开全文并收起；复制始终包含完整交接正文。来源标题仅作显示，不赋予消息新的权限；来源不存在或已归档时不提供跳转，不自动恢复或唤醒。
+
+历史消息采用相同展示，只在真实 `session-bridge / relay` 来源下精确移除已知的内部说明前缀。原始消息、模型接收的授权边界和会话日志不变。停用插件后恢复原生上下文/执行通知，原文仍可读。普通用户消息、定时通知及子代理通知不接管。
+
 ## 授权和消息来源
 
 - 发送必须有真实用户对目标和披露内容的授权；明确的一轮统筹授权可覆盖其范围内的后续协调与回报，不逐条重复索取确认。
@@ -50,6 +56,8 @@ requestId 按发送者、目标隔离；目标持久化 inbox 记录用于去重
 ## DSH 原生行为与接入方式
 
 原生 `send_message` 仅服务子代理树。此插件新增四个 peer-session 工具，不替换或修改原生工具。使用公开 agents、sessions、sessionController、sessionQuery、workspaceRegistry 与工具注册服务；不修改官方宿主或桌面源码，不依赖私有 DOM 或数据库路径。
+
+原生非人类输入按来源和唤醒状态展示为 `context` 或 `turn-trigger`。Client 通过公开 `uiConversation.events.register()` 注册专有 `session-bridge-relay` Definition，只对 append 的真实 bridge relay 输入进行 Chat 目标 exclusive claim；不改变 Trajectory 等其他目标。其 `conversation.chat.node` 同名 renderer 使用本插件独占 key（无全局 renderer 覆盖），正文复用公开 `conversation.user.text` Factory，气泡沿用宿主公开几何与主题变量。来源标题读取 `useSessions`，可用且未归档时调用公开 `uiWorkspace.openSession()`；注册、样式、观察器和复制反馈计时器随插件/组件释放。气泡蓝色由宿主语义主题令牌混合生成，Workbench 组合下继承其用户气泡文字排版，不改 Workbench 产物。
 
 Host 方法是受信任的宿主服务，不代表远程 peer 的 ACL 校验。本插件要求确切存活的普通执行 Agent，排除子代理目标，并遵守宿主工具策略；不能把无 Remote invocation 时的 allows=true 解释成用户授权。
 
