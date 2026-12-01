@@ -365,6 +365,13 @@ return {inject:['slots','sidebarRightTabs'],apply(ctx){
             ' shared context', '-' + 'old-value '.repeat(90) + 'OLD_LINE_END_MARKER', '-old companion',
             '+' + 'new-value '.repeat(90) + 'NEW_LINE_END_MARKER',
             ...Array.from({ length: 8 }, (_, index) => revision && index === 7 ? '+REFRESHED_DIFF_MARKER' : '+new companion ' + index),
+          ] }, { oldStart: 40, oldLines: 6, newStart: 47, newLines: 6, lines: [
+            ' export const title = "中文 syntax string";',
+            ' /* multiline comment begins',
+            ' const fake = "still comment";',
+            ' comment ends */',
+            ' const literal = "<img src=x onerror=globalThis.__unsafeDiff=1>";',
+            ' export function ready(): boolean { return true; }',
           ] }] }),
         file('src/second.ts', { previousPath: 'src/previous.ts', status: 'renamed', additions: 3, deletions: 1,
           hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 3,

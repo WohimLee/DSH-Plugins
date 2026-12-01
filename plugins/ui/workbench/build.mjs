@@ -12,7 +12,7 @@ for (const config of ['tsconfig.host.json', 'tsconfig.json']) {
 }
 if (pkg.dsh.client) {
   await build({ entryPoints: ['src/client/index.tsx'], outfile: 'lib/client.js', bundle: true,
-    format: 'cjs', platform: 'browser', target: 'es2022', external: ['react', 'react-dom', 'react/jsx-runtime'],
+    format: 'cjs', platform: 'browser', target: 'es2022', external: ['react', 'react-dom', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'],
     banner: { js: `window.__ModuleLoader__.load({id:${JSON.stringify(pkg.name)},factory:(require)=>{var module={exports:{}};var exports=module.exports;` },
     footer: { js: 'return module.exports;}});' } });
 }

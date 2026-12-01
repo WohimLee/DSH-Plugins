@@ -18,7 +18,10 @@ test('Client factory preserves native slot owners; disposal restores native navi
     window: { __ModuleLoader__: { load(value) { record = value; } }, addEventListener() {}, removeEventListener() {} },
   });
   assert.equal(record.id, 'dsh-workbench');
-  const client = record.factory(createRequire(import.meta.url));
+  const require = createRequire(import.meta.url);
+  const client = record.factory(id => id === '@deepseek-ai/dsh-client-ui-primitives'
+    ? { languageForPath: () => undefined, useCodeHighlighter: () => () => undefined }
+    : require(id));
   const core = new SlotCore();
   const NativeFrame = () => null, NativeSidebar = () => null, NativeBrand = () => null;
   const NativeSettings = () => null, NativeWorkspace = () => null;

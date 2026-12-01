@@ -2050,13 +2050,21 @@ try {
     return box && box.width > 200 && box.right <= innerWidth + 1;
   }, undefined, { timeout: 4000 });
   await assertCompactFirstScreen('wide');
+  assert.equal(await compact.locator('.wb-compact-filebar').count(), 0,
+    'small continuous comparisons do not repeat file-navigation chrome');
+  assert.equal(await compact.getByRole('combobox', { name: 'All files', exact: true }).count(), 0);
   const defaultChrome = await compact.evaluate(panel => {
     const top = panel.querySelector('.wb-compact-top').getBoundingClientRect();
-    const files = panel.querySelector('.wb-compact-filebar').getBoundingClientRect();
-    return { width: panel.clientWidth, height: files.bottom - top.top };
+    const header = panel.querySelector('.wb-compact-file > header').getBoundingClientRect();
+    const identity = panel.querySelector('.wb-compact-identity');
+    const pill = panel.querySelector('.wb-compact-pill').getBoundingClientRect();
+    return { topHeight: top.height, firstHeaderHeight: header.height, identityFlexGrow: getComputedStyle(identity).flexGrow,
+      pillHeight: pill.height };
   });
-  assert.ok(defaultChrome.height <= 120,
-    `default compact chrome is at most 120 CSS px, not a review-form stack (${JSON.stringify(defaultChrome)})`);
+  assert.ok(defaultChrome.topHeight <= 54, `small comparison starts the first file without a review-form stack (${JSON.stringify(defaultChrome)})`);
+  assert.equal(defaultChrome.firstHeaderHeight, 40, 'file headers use a 40px target row');
+  assert.equal(defaultChrome.pillHeight, 32, 'comparison pills retain a 32px target height');
+  assert.equal(defaultChrome.identityFlexGrow, '0', 'the identity pill does not stretch into empty toolbar space');
   // These are task-approved CSS constraints, not pixel matching against the
   // unattached Codex reference. Read actual inherited styles, including a host
   // text/code preference that previously enlarged plugin previews.
@@ -2082,10 +2090,16 @@ try {
       const numbers = [...row.querySelectorAll('.wb-compact-number')].filter(cell => {
         const style = getComputedStyle(cell); return style.display !== 'none' && style.visibility !== 'hidden' && cell.getBoundingClientRect().width > 0;
       });
-      return { cells: row.cells.length, numbers: numbers.map(cell => [cell.getAttribute('data-old'), cell.getAttribute('data-next'), cell.textContent]) };
+      return { cells: row.cells.length, visibleCells: [...row.cells].filter(cell => getComputedStyle(cell).display !== 'none').length,
+        gutterWidth: numbers[0]?.getBoundingClientRect().width,
+        codeInset: getComputedStyle(row.querySelector('.wb-compact-code')).paddingLeft,
+        signDisplay: getComputedStyle(row.querySelector('.wb-compact-sign')).display,
+        numbers: numbers.map(cell => [cell.getAttribute('data-old'), cell.getAttribute('data-next'), cell.textContent]) };
     }));
-    assert.ok(rows.length > 3 && rows.every(row => row.cells === 3 && row.numbers.length === 1),
-      'Unified has one visible number gutter plus sign and code, not two number columns');
+    assert.ok(rows.length > 3 && rows.every(row => row.cells === 3 && row.visibleCells === 2 && row.numbers.length === 1 && row.signDisplay === 'none'),
+      'Unified keeps sign semantics in the DOM but paints only one number gutter and code');
+    assert.ok(rows.every(row => row.gutterWidth === 44 && row.codeInset === '12px'),
+      `Unified uses a 44px gutter and 12px code inset, independent of long-line width (${JSON.stringify(rows)})`);
     assert.deepEqual(rows.slice(0, 4).map(row => row.numbers[0]),
       [['10', '10', '10'], ['11', null, '11'], ['12', null, '12'], [null, '11', '11']],
       'single visible gutter preserves both original and new line-number semantics');
@@ -2098,6 +2112,31 @@ try {
   assert.ok(rawHunkBands.length > 0 && rawHunkBands.every(band => band.clipped && band.position === 'absolute' && band.width <= 1 && band.height <= 1),
     'raw @@ ranges remain screen-reader text, not visible full-width diff bands');
   assert.doesNotMatch(await longDiff.innerText(), /@@/, 'the visible code body contains no raw hunk range band');
+  const syntaxDiff = longFile.getByRole('region', { name: 'Diff code', exact: true }).nth(1);
+  const syntaxExpected = ['export const title = "中文 syntax string";', '/* multiline comment begins',
+    'const fake = "still comment";', 'comment ends */',
+    'const literal = "<img src=x onerror=globalThis.__unsafeDiff=1>";',
+    'export function ready(): boolean { return true; }'];
+  await syntaxDiff.waitFor();
+  await syntaxDiff.locator('code[data-language="typescript"][data-wb-syntax] span[style]').first().waitFor({ state: 'attached' });
+  assert.deepEqual(await syntaxDiff.locator('code').allTextContents(), syntaxExpected,
+    'native syntax spans preserve every original TS line exactly, including Chinese and unsafe-looking text');
+  const syntaxTokens = await syntaxDiff.locator('code').evaluateAll(codes => codes.map(code => ({
+    colors: [...new Set([...code.querySelectorAll('span[style]')].map(span => getComputedStyle(span).color))],
+    language: code.getAttribute('data-language'),
+  })));
+  assert.ok(syntaxTokens.every(line => line.language === 'typescript') && syntaxTokens[0].colors.length >= 2,
+    'TypeScript keywords and strings use actual native token colors, not flat body text');
+  assert.equal(syntaxTokens[2].colors.length, 1, 'the middle of a multiline comment is not tokenized as independent TypeScript code');
+  assert.deepEqual(syntaxTokens[1].colors, syntaxTokens[2].colors, 'comment grammar state survives across hunk lines');
+  assert.equal(await syntaxDiff.locator('img, script, iframe, a').count(), 0,
+    'unsafe-looking source is plain React text, not injected markup');
+  assert.equal(await page.evaluate(() => window.__unsafeDiff), undefined);
+  const gapGeometry = await longFile.locator('.wb-compact-gap').evaluateAll(gaps => gaps.map(gap => {
+    const style = getComputedStyle(gap); return { height: gap.getBoundingClientRect().height, fontSize: style.fontSize, lineHeight: style.lineHeight };
+  }));
+  assert.ok(gapGeometry.length > 0 && gapGeometry.every(gap => gap.height === 32 && gap.fontSize === '12px'),
+    `omitted-context separators use 32px UI rows and 12px type (${JSON.stringify(gapGeometry)})`);
 
   // Every comparison goes through public Git operations and renders a different
   // response; labels alone cannot satisfy these assertions.
@@ -2198,9 +2237,18 @@ try {
   const assertLongEndReachable = async (marker, label) => {
     const measured = await longDiff.evaluate((region, marker) => {
       const code = [...region.querySelectorAll('code')].find(code => code.textContent.endsWith(marker));
-      const text = code.firstChild;
+      // Syntax spans split text nodes; locate the last marker over the actual
+      // flattened text rather than assuming code.firstChild is one Text node.
+      const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+      const start = code.textContent.length - marker.length;
+      let offset = 0, node, startNode, startOffset, endNode, endOffset;
+      while ((node = walker.nextNode())) {
+        const next = offset + node.textContent.length;
+        if (!startNode && start < next) { startNode = node; startOffset = start - offset; }
+        endNode = node; endOffset = node.textContent.length; offset = next;
+      }
       const range = document.createRange();
-      range.setStart(text, text.textContent.length - marker.length); range.setEnd(text, text.textContent.length);
+      range.setStart(startNode, startOffset); range.setEnd(endNode, endOffset);
       const before = range.getBoundingClientRect();
       const box = region.getBoundingClientRect();
       region.scrollLeft += before.right - box.right + 2;
@@ -2257,11 +2305,11 @@ try {
   await compactFile('generated/oversized.txt').getByText('File too large to preview', { exact: true }).waitFor();
   await compactFile('docs/renamed.md').getByText('No text hunks (rename or mode change)', { exact: true }).waitFor();
   await compact.getByText('Untracked files omitted: 2', { exact: true }).waitFor();
-  await compact.getByRole('combobox', { name: 'All files', exact: true }).selectOption('src/second.ts');
+  await compactFile('src/second.ts').scrollIntoViewIfNeeded();
   assert.ok(await compactFile('src/second.ts').evaluate(file => {
     const scroll = file.closest('.wb-compact-scroll').getBoundingClientRect();
-    const box = file.getBoundingClientRect(); return box.top >= scroll.top - 1 && box.top < scroll.bottom;
-  }), 'the file navigator scrolls the selected file into the diff viewport');
+    const box = file.getBoundingClientRect(); return box.bottom > scroll.top && box.top < scroll.bottom;
+  }), 'small comparisons remain continuously readable without a redundant file navigator');
   await assertCompactFirstScreen('after file navigation');
   const firstFileToggle = longFile.getByRole('button', { name: /src\/long-lines\.ts/ });
   await firstFileToggle.click();
