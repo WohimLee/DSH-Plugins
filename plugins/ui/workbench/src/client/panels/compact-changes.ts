@@ -18,10 +18,14 @@ export interface CompactFile {
   readonly hunks: readonly CompactHunk[];
 }
 export interface CompactDiff { readonly base: string | null; readonly files: readonly CompactFile[]; readonly omitted: number }
+export interface CompactStats {
+  readonly base: string;
+  readonly files: readonly Pick<CompactFile, 'additions' | 'deletions'>[];
+}
 export interface CompactPanelFrame {
   readonly checkout: { readonly state: 'ready'; readonly checkout: { readonly root: string; readonly branch: string | null; readonly commit?: string | null } }
     | { readonly state: 'pending' | 'none' | 'failed' };
-  readonly local: unknown;
+  readonly local: CompactStats | null;
 }
 export type CompactScope =
   | { readonly kind: 'branch'; readonly base: string | null; readonly commits: { readonly from: string; readonly to: string } | null }
@@ -45,12 +49,16 @@ export function compactFileWindow(files: readonly CompactFile[], path?: string) 
   const selected = Math.max(0, files.findIndex(file => file.path === path));
   return { large, selected, files: large ? files.slice(selected, selected + 1) : files };
 }
+// Forge is optional, so its RemoteErrorMap augmentation is not a Workbench dependency.
+// Preserve its wire error code without assuming that the installed host knows only today's codes.
+type CompactRemoteResult<T> = Extract<RemoteResult<T>, { ok: true }> | { ok: false; error: { code: string } };
+
 export interface CompactForgePanel {
   follow(sessionId: string, signal: AbortSignal): AsyncIterable<CompactPanelFrame> & { dispose(): void };
-  localDiff(sessionId: string, scope: CompactScope, signal: AbortSignal): Promise<RemoteResult<CompactDiff>>;
+  localDiff(sessionId: string, scope: CompactScope, signal: AbortSignal): Promise<CompactRemoteResult<CompactDiff>>;
   diffBases(sessionId: string, query: string, signal: AbortSignal): Promise<RemoteResult<CompactBases>>;
   localCommits(sessionId: string, base: string | null, signal: AbortSignal): Promise<RemoteResult<CompactCommits>>;
-  refresh(sessionId: string, signal: AbortSignal): Promise<RemoteResult<void>>;
+  refresh(sessionId: string, signal: AbortSignal): Promise<CompactRemoteResult<void>>;
 }
 export interface CompactForgeConnection { readonly panel: CompactForgePanel }
 
@@ -72,8 +80,23 @@ export function compactForgeConnectionSource(ctx: Context): HostObservable<Compa
 
 export type CompactSnapshot =
   | { state: 'loading'; root?: string; branch?: string | null; commit?: string | null }
-  | { state: 'unavailable' | 'failed' }
+  | { state: 'unavailable' }
+  | { state: 'failed'; code?: Extract<CompactRemoteResult<never>, { ok: false }>['error']['code']; root?: string; branch?: string | null; stats?: CompactStats }
   | { state: 'ready'; root: string; branch: string | null; commit?: string | null; diff: CompactDiff };
+
+export function compactFailureMessage(code: string | undefined) {
+  switch (code) {
+    case 'forgePanel/diff-too-large': return 'compactChangesDiffTooLarge';
+    case 'forgePanel/no-fork-point': return 'compactChangesNoForkPoint';
+    case 'forgePanel/base-missing': return 'compactChangesBaseMissing';
+    case 'forgePanel/commits-missing': return 'compactChangesCommitsMissing';
+    case 'forgePanel/commits-not-linear': return 'compactChangesCommitsNotLinear';
+    case 'forgePanel/filter-config-failed': return 'compactChangesFilterConfigFailed';
+    case 'forgePanel/not-a-checkout': return 'compactChangesNotCheckout';
+    case 'forgePanel/diff-failed': return 'compactChangesDiffFailed';
+    default: return 'compactChangesFailed';
+  }
+}
 
 /** Reinspect a followed panel before reading its latest baseline. Refresh is ineffective on an unfollowed Session. */
 export async function refreshCompactChanges(connection: CompactForgeConnection, sessionId: string, signal: AbortSignal,
@@ -90,7 +113,7 @@ export async function refreshCompactChanges(connection: CompactForgeConnection, 
     if (initial.done) { publish({ state: 'unavailable' }); return; }
     const result = await connection.panel.refresh(sessionId, signal);
     if (signal.aborted) return;
-    if (!result.ok) { publish({ state: 'failed' }); return; }
+    if (!result.ok) { publish({ state: 'failed', code: result.error.code }); return; }
     // A second follower receives the post-refresh baseline even if reinspection published no change.
     // Never read the first follower's cached branch and never drop the last follower between these operations.
     await observeCompactChanges(connection, sessionId, signal, snapshot => {
@@ -136,13 +159,15 @@ export async function observeCompactChanges(connection: CompactForgeConnection, 
       checkoutIdentity = identity;
       if (signal.aborted) break;
       const accept = () => !signal.aborted && !request.signal.aborted && current === generation;
+      const stats = scope.kind === 'branch' && scope.base === null && scope.commits === null ? frame.local : null;
+      const failure = { state: 'failed' as const, root, branch };
       // Do not await here: a directory/session change must invalidate an in-flight Git read immediately.
       void connection.panel.localDiff(sessionId, scope, request.signal).then(result => {
         if (accept()) {
           shownRoot = result.ok ? root : undefined;
-          publish(result.ok ? { state: 'ready', root, branch, ...(commit !== undefined ? { commit } : {}), diff: result.value } : { state: 'failed' });
+          publish(result.ok ? { state: 'ready', root, branch, ...(commit !== undefined ? { commit } : {}), diff: result.value } : { ...failure, code: result.error.code, ...(result.error.code === 'forgePanel/diff-too-large' && stats ? { stats } : {}) });
         }
-      }, () => { if (accept()) publish({ state: 'failed' }); });
+      }, () => { if (accept()) publish(failure); });
     }
     if (!signal.aborted) { ++generation; publish({ state: 'unavailable' }); }
   } finally {
@@ -180,7 +205,7 @@ export function compactPairs(lines: readonly CompactLine[]): CompactPair[] {
   return rows;
 }
 
-export function compactTotals(files: readonly CompactFile[]) {
+export function compactTotals(files: readonly Pick<CompactFile, 'additions' | 'deletions'>[]) {
   return files.reduce((sum, file) => ({ added: sum.added + file.additions, deleted: sum.deleted + file.deletions }), { added: 0, deleted: 0 });
 }
 

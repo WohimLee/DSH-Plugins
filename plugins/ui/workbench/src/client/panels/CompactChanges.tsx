@@ -6,7 +6,7 @@ import { useCompactHunkSyntax, compactSyntaxAt, type CompactHunkSyntax } from '.
 import type { SessionId } from '../workspace/commands.js';
 import { compactChangesStyles } from '../appearance/compact-changes.js';
 import {
-  automaticCompactScope, compactScopeIdentity, compactFileWindow, compactLines, compactPairs, compactTotals, observeCompactChanges, refreshCompactChanges, readCompactViewed, writeCompactViewed,
+  automaticCompactScope, compactFailureMessage, compactScopeIdentity, compactFileWindow, compactLines, compactPairs, compactTotals, observeCompactChanges, refreshCompactChanges, readCompactViewed, writeCompactViewed,
   type CompactScope, type CompactBases, type CompactCommits, type CompactDiff, type CompactFile, type CompactForgeConnection, type CompactHunk, type CompactLine, type CompactSnapshot,
 } from './compact-changes.js';
 
@@ -19,7 +19,7 @@ export interface CompactChangesInjected {
 export type CompactChangesProps = Pick<PropsRuntime<'sidebar.right.pane.tab'>, 'sessionId' | 'useTabInfo'>
   & PropsLocale<'workbench'> & InjectFace<CompactChangesInjected>;
 
-function Counts({ files }: { files: readonly CompactFile[] }) {
+function Counts({ files }: { files: Parameters<typeof compactTotals>[0] }) {
   const totals = compactTotals(files);
   return <span className="wb-compact-counts"><b>+{totals.added}</b> <em>−{totals.deleted}</em></span>;
 }
@@ -249,15 +249,18 @@ export function CompactChangesTab({ sessionId, useTabInfo, useCompactForge, useN
   }, [sessionId, connection, scopeKey, revision, tab.visible, tab.signal]);
   const snapshot = loaded?.sessionId === sessionId && loaded.scopeKey === scopeKey && loaded.connection === connection ? loaded.snapshot : undefined;
   const ready = snapshot?.state === 'ready' ? snapshot : undefined;
+  const failed = snapshot?.state === 'failed' ? snapshot : undefined;
+  const statsFiles = ready?.diff.files ?? failed?.stats?.files;
+  const statsBase = failed?.stats?.base;
   const state = connection ? snapshot?.state ?? 'loading' : 'unavailable';
   return <section data-wb-compact-changes aria-label={t('compactChangesTitle')}>
     <style>{compactChangesStyles}</style>
     <div className="wb-compact-top">
       <div className="wb-compact-toolbar">
         <span className="wb-compact-pill"><Glyph icon="fork" /><Comparison connection={connection} sessionId={sessionId} scope={scope} setScope={setScope} visible={tab.visible} checkoutKey={JSON.stringify(checkout.current)} revision={revision} t={t} />
-          {ready && <Counts files={ready.diff.files} />}</span>
-        <span className="wb-compact-identity" title={ready ? `${ready.root} · ${ready.branch ?? 'HEAD'} → ${ready.diff.base ?? '—'}${scope.kind === 'branch' && scope.commits ? ` · ${scope.commits.from}` : ''}` : ''}>
-          {ready ? <>{ready.branch ?? 'HEAD'} → {ready.diff.base ?? (scope.kind === 'staged' ? 'HEAD' : scope.kind === 'unstaged' ? 'Index' : 'HEAD')}{scope.kind === 'branch' && scope.commits ? ` · ${scope.commits.from.slice(0, 8)}` : ''}</> : t('compactChangesBase')}</span>
+          {statsFiles && <Counts files={statsFiles} />}</span>
+        <span className="wb-compact-identity" title={statsBase ? `${failed?.root} · ${failed?.branch ?? 'HEAD'} → ${statsBase}` : ready ? `${ready.root} · ${ready.branch ?? 'HEAD'} → ${ready.diff.base ?? '—'}${scope.kind === 'branch' && scope.commits ? ` · ${scope.commits.from}` : ''}` : ''}>
+          {statsBase ? `${failed?.branch ?? 'HEAD'} → ${statsBase}` : ready ? <>{ready.branch ?? 'HEAD'} → {ready.diff.base ?? (scope.kind === 'staged' ? 'HEAD' : scope.kind === 'unstaged' ? 'Index' : 'HEAD')}{scope.kind === 'branch' && scope.commits ? ` · ${scope.commits.from.slice(0, 8)}` : ''}</> : t('compactChangesBase')}</span>
         <span className="wb-compact-icon-group">
           <button type="button" aria-label={t('compactChangesFilter')} title={t('compactChangesFilter')} aria-expanded={filterOpen} aria-pressed={!!options.filter} onClick={() => { if (filterOpen) setOptions({ ...options, filter: '' }); setFilterOpen(value => !value); }}><Glyph icon="search" /></button>
           <button type="button" aria-label={t('compactChangesRefresh')} title={t('compactChangesRefresh')} disabled={!connection} onClick={refresh}><Glyph icon="run" /></button>
@@ -274,10 +277,11 @@ export function CompactChangesTab({ sessionId, useTabInfo, useCompactForge, useN
           </details>
         </span>
       </div>
+      {statsBase && <small className="wb-compact-recent-stats">{t('compactChangesRecentStats')}</small>}
       {filterOpen && <input className="wb-compact-search" type="search" aria-label={t('compactChangesFilter')} placeholder={t('compactChangesFilter')} value={options.filter} onChange={event => setOptions({ ...options, filter: event.target.value })} />}
     </div>
     {ready ? <Preview sessionId={sessionId} root={ready.root} branch={ready.branch} diff={ready.diff} scope={scope} t={t}
       options={options} setOptions={setOptions} nativeAvailable={nativeAvailable} openNative={path => openNativeChanges(sessionId, path)} />
-      : <p className="wb-compact-state" role="status">{t(state === 'loading' ? 'compactChangesLoading' : state === 'failed' ? 'compactChangesFailed' : 'compactChangesUnavailable')}</p>}
+      : <p className="wb-compact-state" role="status">{t(state === 'loading' ? 'compactChangesLoading' : state === 'failed' ? compactFailureMessage(failed?.code) : 'compactChangesUnavailable')}</p>}
   </section>;
 }

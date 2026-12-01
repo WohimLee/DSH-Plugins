@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  compactScopeIdentity, compactFileWindow, compactLines, compactPairs, compactTotals, observeCompactChanges, refreshCompactChanges, readCompactViewed, writeCompactViewed,
+  compactFailureMessage, compactScopeIdentity, compactFileWindow, compactLines, compactPairs, compactTotals, observeCompactChanges, refreshCompactChanges, readCompactViewed, writeCompactViewed,
 } from '../src/client/panels/compact-changes.ts';
 
 const flush = async () => { for (let index = 0; index < 8; index++) await Promise.resolve(); };
@@ -138,10 +138,10 @@ test('explicit refresh reinspects public panel before reading a fresh followed b
 
 test('explicit refresh reports remote failure and never reads a cached diff', async () => {
   const f = refreshFixture(); await flush();
-  f.result.resolve({ ok: false, error: { message: 'Git unavailable' } });
+  f.result.resolve({ ok: false, error: { code: 'forgePanel/diff-failed', message: 'Git unavailable' } });
   await f.observing;
   assert.deepEqual(f.calls, ['follow-0', 'refresh']);
-  assert.deepEqual(f.snapshots, [{ state: 'failed' }]);
+  assert.deepEqual(f.snapshots, [{ state: 'failed', code: 'forgePanel/diff-failed' }]);
   assert.equal(f.streams[0].disposed, true);
 });
 
@@ -159,6 +159,28 @@ test('explicit refresh handles rejected remote calls as failure', async () => {
   await f.observing;
   assert.deepEqual(f.snapshots, [{ state: 'failed' }]);
   assert.equal(f.streams[0].disposed, true);
+});
+
+test('a failed diff retains its error code and only the automatic branch statistics', async () => {
+  const local = { base: 'origin/main', files: [{ additions: 2_878_034, deletions: 441_192 }] };
+  for (const scope of [undefined, { kind: 'staged' }, { kind: 'unstaged' }, { kind: 'uncommitted' },
+    { kind: 'branch', base: 'refs/heads/release', commits: null },
+    { kind: 'branch', base: null, commits: { from: 'a'.repeat(40), to: 'b'.repeat(40) } }]) {
+    const f = fixture(scope); f.push({ ...ready('/one'), local }); await flush();
+    f.requests[0].resolve({ ok: false, error: { code: 'forgePanel/diff-too-large' } }); await flush();
+    assert.deepEqual(f.snapshots.at(-1), { state: 'failed', root: '/one', branch: 'feature', code: 'forgePanel/diff-too-large',
+      ...(scope === undefined ? { stats: local } : {}) });
+    f.controller.abort(); await f.observing;
+  }
+});
+
+test('unknown diff failures keep their code, hide branch statistics and use generic feedback', async () => {
+  const f = fixture(); f.push({ ...ready('/one'), local: { base: 'origin/main', files: [] } }); await flush();
+  f.requests[0].resolve({ ok: false, error: { code: 'forgePanel/future-error' } }); await flush();
+  assert.deepEqual(f.snapshots.at(-1), { state: 'failed', root: '/one', branch: 'feature', code: 'forgePanel/future-error' });
+  assert.equal(compactFailureMessage(f.snapshots.at(-1).code), 'compactChangesFailed');
+  assert.equal(compactFailureMessage('forgePanel/diff-too-large'), 'compactChangesDiffTooLarge');
+  f.controller.abort(); await f.observing;
 });
 
 test('all public scopes and explicit commit selection reach localDiff without rewriting', async () => {

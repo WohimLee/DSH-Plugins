@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { access, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,6 +93,64 @@ async function saveFolderScreenshot(locator, name) {
   await locator.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, name + '.png') });
 }
 
+// Uses the shipped Forge bundle and live Git, never the synthetic remote.forgePanel probe.
+const realForgeOnly = process.argv.includes('--real-forge-large-diff');
+async function prepareRealForgeFixture() {
+  const cwd = join(temp, 'workspace');
+  const git = (...args) => run('git', args, cwd);
+  await git('init', '-b', 'main');
+  await git('config', 'user.name', 'Fixture');
+  await git('config', 'user.email', 'fixture@localhost');
+  await git('config', 'core.autocrlf', 'false');
+  await git('add', '--', 'workbench-fixture.md');
+  await git('commit', '-m', 'Fixture base');
+  await git('remote', 'add', 'origin', 'https://fixture.invalid/repository.git');
+  await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  await git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  await git('switch', '-c', 'fixture-large');
+  // Two 4.5 MiB text files; each patch fits Forge's default 8 MiB cap but combined they exceed it.
+  const line = 'fixture text '.repeat(40).padEnd(575, 'x') + '\n';
+  const text = line.repeat(8192);
+  await writeFile(join(cwd, 'large-one.txt'), text);
+  await writeFile(join(cwd, 'large-two.txt'), text);
+  await writeFile(join(cwd, 'workbench-fixture.md'), '# Revised fixture\n');
+  await git('add', '--', 'large-one.txt', 'large-two.txt', 'workbench-fixture.md');
+  await git('commit', '-m', 'Large tracked branch comparison');
+  await writeFile(join(cwd, 'workbench-fixture.md'), '# Revised fixture\nSMALL_UNSTAGED_FIXTURE\n');
+  assert.equal(await git('diff', '--numstat', 'origin/main', '--'),
+    '8192\t0\tlarge-one.txt\n8192\t0\tlarge-two.txt\n2\t1\tworkbench-fixture.md\n');
+}
+async function checkRealForgeLargeDiff() {
+  const summary = page.locator('[data-workbench-summary]');
+  await page.locator('[data-row-key="session:workbench-test-beta"]').click();
+  const checkout = summary.locator('[data-summary-checkout-root]');
+  if (!await summary.isVisible()) await page.getByRole('button', { name: 'Toggle pinned summary', exact: true }).click();
+  await checkout.waitFor({ timeout: 15000 });
+  assert.equal(await checkout.getAttribute('data-summary-checkout-root'), await realpath(join(temp, 'workspace')));
+  assert.match((await checkout.innerText()).replace(/[,\u00a0\u202f]/g, ''), /\+16386\s*−1/);
+  await checkout.click();
+  const panel = page.locator('[data-wb-compact-changes]:visible');
+  const status = panel.locator('.wb-compact-state[role="status"]');
+  await panel.waitFor();
+  const exact = 'This comparison is too large to load in full. Try a smaller comparison scope.';
+  await page.waitForFunction(() => {
+    const current = document.querySelector('[data-wb-compact-changes] .wb-compact-state');
+    return current && /too large|could not load/i.test(current.textContent);
+  });
+  assert.equal(await status.innerText(), exact);
+  assert.equal(await panel.locator('.wb-compact-recent-stats').innerText(), 'Latest known stats');
+  assert.deepEqual(await panel.locator('.wb-compact-counts b, .wb-compact-counts em').allTextContents(), ['+16386', '−1']);
+  assert.match(await panel.locator('.wb-compact-identity').innerText(), /fixture-large\s*→\s*origin\/main/);
+  assert.equal(await panel.locator('[data-compact-file]').count(), 0, 'no partial or fabricated patch is shown');
+  await saveFolderScreenshot(panel, 'real-forge-branch-too-large');
+  const comparison = panel.locator('.wb-compact-comparison > summary');
+  await comparison.click();
+  await panel.getByRole('combobox', { name: 'Comparison', exact: true }).selectOption('unstaged');
+  await panel.getByText('SMALL_UNSTAGED_FIXTURE', { exact: true }).waitFor();
+  assert.deepEqual(await panel.locator('.wb-compact-pill .wb-compact-counts b, .wb-compact-pill .wb-compact-counts em').allTextContents(), ['+1', '−0']);
+  console.log('PASS live Forge: automatic Branch over 8 MiB retains correct base and +16386/−1, shows a precise error, and recovers in Unstaged.');
+}
+
 try {
   const runtimeVersion = (await command(['--version'])).trim();
   const artifactDir = process.env.DSH_TEST_ARTIFACT_DIR;
@@ -107,7 +166,12 @@ try {
   const config = await command(['--profile', 'web', '--dump-config']);
   assert.ok(config.includes('dsh-workbench:main'));
   const searchPatch = join(temp, 'search.patch.yml');
-  await writeFile(searchPatch, "- id: session-query-sqlite\n  config:\n    path: ':memory:'\n    openAt: first-search\n");
+  const forgePatch = realForgeOnly ? await (async () => {
+    await prepareRealForgeFixture();
+    const bundle = createRequire(await realpath(cli)).resolve('@deepseek-ai/dsh-experimental-forge-bundle/package.json');
+    return await readFile(join(dirname(bundle), 'cordis.patch.yml'), 'utf8');
+  })() : '';
+  await writeFile(searchPatch, "- id: session-query-sqlite\n  config:\n    path: ':memory:'\n    openAt: first-search\n" + forgePatch);
   host = await startHost('0', searchPatch);
   browser = await chromium.launch({ headless: true,
     ...(process.env.DSH_TEST_BROWSER_EXECUTABLE ? { executablePath: process.env.DSH_TEST_BROWSER_EXECUTABLE } : { channel: 'chrome' }),
@@ -154,6 +218,27 @@ try {
   await preview.click();
   await dismissSignIn();
   await page.locator('[data-workbench-rail]').waitFor({ state: 'visible' });
+  if (realForgeOnly) {
+    await checkRealForgeLargeDiff();
+    assert.deepEqual(errors, []);
+  } else await checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPaths });
+} catch (error) {
+  if (page) console.error((await page.locator('body').innerText().catch(() => '')).slice(0, 5000));
+  if (process.env.DSH_TEST_ARTIFACTS && page) {
+    await mkdir(process.env.DSH_TEST_ARTIFACTS, { recursive: true });
+    await page.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'failure.png'), fullPage: true });
+    const debug = { error: error.message, navigations, consoleErrors, switches: await page.getByRole('switch').evaluateAll(nodes => nodes.map(node => ({ label: node.getAttribute('aria-label'), checked: node.checked, disabled: node.disabled }))), text: await page.locator('body').innerText(), host: host?.log() };
+    await writeFile(join(process.env.DSH_TEST_ARTIFACTS, 'failure.json'), JSON.stringify(debug, null, 2).replace(/([?&]token=)[^\s&"\\]+/g, '$1[redacted]'));
+  }
+  if (host) console.error(host.log().slice(-5000).replace(/([?&]token=)[^\s&]+/g, '$1[redacted]'));
+  throw error;
+} finally {
+  await browser?.close();
+  await host?.stop();
+  await rm(temp, { recursive: true, force: true });
+}
+
+async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPaths }) {
   await checkWindowDrag(page);
   assert.equal(await page.locator('[data-workbench-brand]').textContent(), 'DSH');
   const tree = page.locator('[data-workbench-tree]');
@@ -3372,18 +3457,9 @@ try {
     DSH_TEST_BROWSER_EXECUTABLE: process.env.DSH_TEST_BROWSER_EXECUTABLE,
   });
   console.log(timelineOutput.trim());
-} catch (error) {
-  if (page) console.error((await page.locator('body').innerText().catch(() => '')).slice(0, 5000));
-  if (process.env.DSH_TEST_ARTIFACTS && page) {
-    await mkdir(process.env.DSH_TEST_ARTIFACTS, { recursive: true });
-    await page.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'failure.png'), fullPage: true });
-    const debug = { error: error.message, navigations, consoleErrors, switches: await page.getByRole('switch').evaluateAll(nodes => nodes.map(node => ({ label: node.getAttribute('aria-label'), checked: node.getAttribute('aria-checked'), disabled: node.disabled }))), text: await page.locator('body').innerText(), host: host?.log() };
-    await writeFile(join(process.env.DSH_TEST_ARTIFACTS, 'failure.json'), JSON.stringify(debug, null, 2).replace(/([?&]token=)[^\s&"\\]+/g, '$1[redacted]'));
-  }
-  if (host) console.error(host.log().slice(-5000).replace(/([?&]token=)[^\s&]+/g, '$1[redacted]'));
-  throw error;
-} finally {
-  await browser?.close();
-  await host?.stop();
-  await rm(temp, { recursive: true, force: true });
+  console.log((await run(process.execPath, [fileURLToPath(import.meta.url), '--real-forge-large-diff'], directory, {
+    ...env, DSH_TEST_ARTIFACT: artifact, DSH_TEST_CLI: cli,
+    DSH_TEST_ARTIFACTS: process.env.DSH_TEST_ARTIFACTS,
+    DSH_TEST_BROWSER_EXECUTABLE: process.env.DSH_TEST_BROWSER_EXECUTABLE,
+  })).trim());
 }
