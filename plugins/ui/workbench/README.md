@@ -13,7 +13,7 @@
 - 普通工具调用问卡通过 `conversation.input.dock` 放在原生输入框上方；使用公共插槽注册元数据中的原生 question component、store 与 inject，及 carrier 的 hide/reveal 生命周期，不复制输入框或修改 renderer 的隐藏节点。有 callId 的普通问题复用原生 hide/reveal；未命名的普通请求保留原生请求座位和原 carrier，只增加显示包装座位，不取消或转交请求。两种路径都复用原生问题草稿 key 和答题动作。审批、计划确认及历史 review 保持原生。停用撤销包装，尚未结束的原生问卡立即恢复。
 - Summary 的 Changes 打开 Workbench 自有 `dsh-workbench:compact-changes` 右栏页，读取公开 `forgePanel.localDiff`：默认 branch 比较，可切未提交/已暂存/未暂存，使用正式 `diffBases` 选择基线、`localCommits` 选择其后的提交。紧凑范围/统计及分支/基线工具栏，说明与原生回退收入更多菜单；默认单列，支持对照、折行/横滚、按需文件筛选、文件跳转和本地 Viewed。大于20文件或4000差异行仅渲染选中文件，前后切换回到文件顶部。空比较明确说明当前检出与范围，不伪造明细。Viewed 按当前会话、检出、基线与文件摘要保存，仅属于此预览，不与原生审查标记混用。基线与总增删量不随筛选隐藏。
 - 「原生变更」「评论与变更请求」保留正式 Forge 入口；原生右栏标签、Guide 的 Changes 与审查默认布局不改变。Forge 不可用时不展示假数据；停用提供方后相应入口禁用。刷新调用正式 Forge reinspection，切会话、隐藏、关闭与连接重置取消过期读取。
-- 验证阶段：43 项单测通过；候选已通过隔离 rc.5 / Chromium 158 完整宿主，覆盖未命名及 keyed 问卡、双草稿/模型、待答热停用恢复、深浅色窄窗，以及紧凑预览双列横滚、范围/基线/提交选择和大diff单文件。另用真实临时Git仓库与官方 ForgePanelController 验证26文件+26/−26、单提交1文件、staged2/unstaged24/uncommitted25及真实UI明细（无伪造remote）。日用0.5.50问卡用户确认通过，Codex式预览正式包Desktop验收仍待，不把候选Web结果当作已交付。
+- 验证阶段：43 项单测通过；候选已通过隔离 rc.5 / Chromium 158 完整宿主，覆盖未命名及 keyed 问卡、双草稿/模型、待答热停用恢复、深浅色窄窗，以及紧凑预览双列横滚、范围/基线/提交选择和大diff单文件。另用真实临时Git仓库与官方 ForgePanelController 验证26文件+26/−26、单提交1文件、staged2/unstaged24/uncommitted25及真实UI明细（无伪造remote）。日用0.5.50问卡和0.5.51预览功能用户确认正常，视觉校准0.5.52待实机；代码与单行号栏12px/20px等宽字，文件头/工具栏13px/20px，深浅色正文对比度≥4.5，眼睛保留原生checkbox键盘语义及26px命中区。未把候选Web结果当作已交付。
 
 ## 源码组织评估
 

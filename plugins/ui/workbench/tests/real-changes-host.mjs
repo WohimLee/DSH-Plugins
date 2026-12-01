@@ -178,7 +178,8 @@ export async function apply(ctx) {
     }, 'isolated host URL');
     browser = await chromium.launch({ headless: true, ...(process.env.DSH_TEST_BROWSER_EXECUTABLE
       ? { executablePath: process.env.DSH_TEST_BROWSER_EXECUTABLE } : { channel: 'chrome' }) });
-    const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, locale: 'en-US', colorScheme: 'dark' });
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, locale: 'en-US', colorScheme: 'dark',
+      deviceScaleFactor: process.env.DSH_TEST_ARTIFACTS ? 2 : 1 });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
@@ -231,7 +232,68 @@ export async function apply(ctx) {
     await compact.getByRole('combobox', { name: 'Comparison', exact: true }).selectOption('branch');
     await waitFor(async () => await allFiles.locator('option').count() === 26, 'restore full real branch');
     await comparison.locator('summary').click();
-    report.ui = { text, snapshots, errors, largeFileWindow: { totalFiles: 26, renderedFiles: 1 } };
+    // Keep the 26-file Git/count contract unchanged: measure the actual returned
+    // fixture rather than inventing richer UI-only diff data for a screenshot.
+    const visual = {};
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      await page.locator('body[data-ds-dark-theme]').waitFor({ state: colorScheme === 'dark' ? 'attached' : 'detached' });
+      const measured = await compact.evaluate(panel => {
+        const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const rgba = color => { context.clearRect(0, 0, 1, 1); context.fillStyle = color; context.fillRect(0, 0, 1, 1);
+          return Array.from(context.getImageData(0, 0, 1, 1).data); };
+        const surface = element => {
+          const layers = []; for (let node = element; node; node = node.parentElement) layers.push(getComputedStyle(node).backgroundColor);
+          context.clearRect(0, 0, 1, 1);
+          for (const layer of layers.reverse()) { context.fillStyle = layer; context.fillRect(0, 0, 1, 1); }
+          return Array.from(context.getImageData(0, 0, 1, 1).data);
+        };
+        const contrast = (foreground, background) => {
+          const luminance = rgb => rgb.slice(0, 3).reduce((sum, value, index) => {
+            const channel = value / 255; return sum + [0.2126, 0.7152, 0.0722][index] *
+              (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+          }, 0);
+          const ink = foreground.slice(0, 3).map((channel, index) =>
+            (channel * foreground[3] + background[index] * (255 - foreground[3])) / 255);
+          const values = [luminance(ink), luminance(background)].sort((a, b) => b - a);
+          return (values[0] + .05) / (values[1] + .05);
+        };
+        const type = selector => { const style = getComputedStyle(panel.querySelector(selector));
+          return [style.fontSize, style.lineHeight, style.fontFamily.includes('monospace')]; };
+        const palette = selector => { const element = panel.querySelector(selector); const style = getComputedStyle(element);
+          const text = rgba(style.color), background = surface(element); return { text, surface: background, contrast: contrast(text, background) }; };
+        const checkbox = panel.querySelector('.wb-compact-viewed input');
+        const eye = checkbox.closest('label').getBoundingClientRect();
+        return { viewport: [innerWidth, innerHeight], deviceScaleFactor: devicePixelRatio,
+          typography: { code: type('.wb-compact-code code'), gutter: type('.wb-compact-number'),
+            title: type('.wb-compact-path').slice(0, 2), toolbar: type('.wb-compact-toolbar').slice(0, 2) },
+          code: [...panel.querySelectorAll('.wb-compact-code code')].map(code => {
+            const text = rgba(getComputedStyle(code).color), background = surface(code);
+            return { text, surface: background, contrast: contrast(text, background) };
+          }),
+          added: palette('.wb-compact-toolbar .wb-compact-counts b'), deleted: palette('.wb-compact-toolbar .wb-compact-counts em'),
+          nativeCheckbox: { opacity: getComputedStyle(checkbox).opacity, width: eye.width, height: eye.height },
+          unifiedRows: [...panel.querySelectorAll('.wb-compact-diff tr[data-line]')].map(row =>
+            ({ numbers: row.querySelectorAll('.wb-compact-number').length, cells: row.cells.length })),
+          rawHunks: [...panel.querySelectorAll('.wb-compact-sr')].filter(node => node.textContent.startsWith('@@')).map(node => {
+            const style = getComputedStyle(node); return { clip: style.clipPath, width: node.getBoundingClientRect().width };
+          }) };
+      });
+      assert.deepEqual(measured.typography, { code: ['12px', '20px', true], gutter: ['12px', '20px', true],
+        title: ['13px', '20px'], toolbar: ['13px', '20px'] }, `${colorScheme}: real service diff computed typography`);
+      assert.ok(measured.code.length >= 2 && measured.code.every(code => code.contrast >= 4.5),
+        `${colorScheme}: every actual real-service code line has at least 4.5:1 body contrast`);
+      assert.equal(measured.nativeCheckbox.opacity, '0', `${colorScheme}: no painted native checkbox beside the eye`);
+      assert.ok(Math.min(measured.nativeCheckbox.width, measured.nativeCheckbox.height) >= 24);
+      assert.ok(measured.unifiedRows.length >= 2 && measured.unifiedRows.every(row => row.numbers === 1 && row.cells === 3),
+        `${colorScheme}: real-service Unified renders one visible number gutter`);
+      assert.ok(measured.rawHunks.length > 0 && measured.rawHunks.every(hunk => hunk.clip === 'inset(50%)' && hunk.width <= 1),
+        `${colorScheme}: real-service raw @@ ranges are clipped screen-reader text`);
+      visual[colorScheme] = measured;
+      if (process.env.DSH_TEST_ARTIFACTS) await page.screenshot({
+        path: join(process.env.DSH_TEST_ARTIFACTS, `real-compact-preview-${colorScheme}.png`), fullPage: true });
+    }
+    report.ui = { text, snapshots, visual, errors, largeFileWindow: { totalFiles: 26, renderedFiles: 1 } };
     assert.deepEqual(errors, []);
     if (process.env.DSH_TEST_ARTIFACTS) {
       await page.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'real-compact-preview.png'), fullPage: true });
