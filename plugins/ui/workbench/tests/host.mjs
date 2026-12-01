@@ -2057,6 +2057,47 @@ try {
   });
   assert.ok(defaultChrome.height <= 120,
     `default compact chrome is at most 120 CSS px, not a review-form stack (${JSON.stringify(defaultChrome)})`);
+  // These are task-approved CSS constraints, not pixel matching against the
+  // unattached Codex reference. Read actual inherited styles, including a host
+  // text/code preference that previously enlarged plugin previews.
+  const readCompactTypography = () => longFile.evaluate(file => {
+    const typography = node => { const style = getComputedStyle(node);
+      return [style.fontSize, style.lineHeight, style.fontFamily.includes('monospace')]; };
+    const panel = file.closest('[data-wb-compact-changes]');
+    return { code: typography(file.querySelector('code')), gutter: typography(file.querySelector('.wb-compact-number')),
+      title: typography(file.querySelector('.wb-compact-path')).slice(0, 2),
+      toolbar: typography(panel.querySelector('.wb-compact-toolbar')).slice(0, 2),
+      comparison: typography(panel.querySelector('.wb-compact-comparison > summary')).slice(0, 2) };
+  });
+  const expectedCompactTypography = { code: ['12px', '20px', true], gutter: ['12px', '20px', true],
+    title: ['13px', '20px'], toolbar: ['13px', '20px'], comparison: ['13px', '20px'] };
+  assert.deepEqual(await readCompactTypography(), expectedCompactTypography, 'actual compact typography at 100%');
+  const compactHostPreference = await page.addStyleTag({ content:
+    'body { --dsh-content-font-size: 15px !important; --dsh-code-font-size: 15px !important; }' });
+  try {
+    assert.deepEqual(await readCompactTypography(), expectedCompactTypography, 'host 15px preferences do not enlarge compact typography');
+  } finally { await compactHostPreference.evaluate(node => node.remove()); }
+  const assertUnifiedGutter = async () => {
+    const rows = await longDiff.locator('tr[data-line]').evaluateAll(rows => rows.map(row => {
+      const numbers = [...row.querySelectorAll('.wb-compact-number')].filter(cell => {
+        const style = getComputedStyle(cell); return style.display !== 'none' && style.visibility !== 'hidden' && cell.getBoundingClientRect().width > 0;
+      });
+      return { cells: row.cells.length, numbers: numbers.map(cell => [cell.getAttribute('data-old'), cell.getAttribute('data-next'), cell.textContent]) };
+    }));
+    assert.ok(rows.length > 3 && rows.every(row => row.cells === 3 && row.numbers.length === 1),
+      'Unified has one visible number gutter plus sign and code, not two number columns');
+    assert.deepEqual(rows.slice(0, 4).map(row => row.numbers[0]),
+      [['10', '10', '10'], ['11', null, '11'], ['12', null, '12'], [null, '11', '11']],
+      'single visible gutter preserves both original and new line-number semantics');
+  };
+  await assertUnifiedGutter();
+  const rawHunkBands = await compact.locator('.wb-compact-sr').filter({ hasText: /^@@/ }).evaluateAll(labels => labels.map(label => {
+    const style = getComputedStyle(label); const box = label.getBoundingClientRect();
+    return { clipped: style.clipPath === 'inset(50%)', position: style.position, width: box.width, height: box.height };
+  }));
+  assert.ok(rawHunkBands.length > 0 && rawHunkBands.every(band => band.clipped && band.position === 'absolute' && band.width <= 1 && band.height <= 1),
+    'raw @@ ranges remain screen-reader text, not visible full-width diff bands');
+  assert.doesNotMatch(await longDiff.innerText(), /@@/, 'the visible code body contains no raw hunk range band');
 
   // Every comparison goes through public Git operations and renders a different
   // response; labels alone cannot satisfy these assertions.
@@ -2176,6 +2217,9 @@ try {
   await split.click();
   assert.equal(await longDiff.getAttribute('data-split'), 'true');
   assert.equal(await longDiff.locator('tr').first().locator('td').count(), 6);
+  assert.deepEqual(await longDiff.locator('tr').first().locator('.wb-compact-number').evaluateAll(cells => cells.map(cell => {
+    const style = getComputedStyle(cell); return [style.fontSize, style.lineHeight];
+  })), [['12px', '20px'], ['12px', '20px']], 'Split retains one readable 12px gutter per side');
   await assertLongEndReachable('OLD_LINE_END_MARKER', 'Split old side');
   await assertLongEndReachable('NEW_LINE_END_MARKER', 'Split new side');
   await wrap.click();
@@ -2225,8 +2269,32 @@ try {
   await firstFileToggle.press('Enter');
   await longDiff.waitFor();
   const viewed = longFile.getByRole('checkbox', { name: 'Viewed', exact: true });
+  assert.equal(await viewed.count(), 1, 'Viewed keeps one accessible native checkbox');
+  const eyeControl = await viewed.evaluate(input => {
+    const label = input.closest('.wb-compact-viewed'); const style = getComputedStyle(input);
+    const box = label.getBoundingClientRect(); const inputBox = input.getBoundingClientRect();
+    return { nativeCheckbox: input.tagName === 'INPUT' && input.type === 'checkbox', opacity: style.opacity,
+      display: style.display, visibility: style.visibility, glyphs: label.querySelectorAll('svg').length,
+      width: box.width, height: box.height, inputWidth: inputBox.width, inputHeight: inputBox.height };
+  });
+  assert.equal(eyeControl.nativeCheckbox, true);
+  assert.equal(eyeControl.opacity, '0', 'the native checkbox is visually hidden, avoiding checkbox-plus-eye duplication');
+  assert.notEqual(eyeControl.display, 'none', 'the input is retained in the accessibility and focus tree');
+  assert.equal(eyeControl.visibility, 'visible');
+  assert.equal(eyeControl.glyphs, 1, 'only one decorative eye is painted');
+  assert.ok(Math.min(eyeControl.width, eyeControl.height, eyeControl.inputWidth, eyeControl.inputHeight) >= 24,
+    `Viewed eye and its actual checkbox hitbox are at least 24 CSS px (${JSON.stringify(eyeControl)})`);
+  await viewed.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  assert.deepEqual(await viewed.evaluate(input => {
+    const label = input.closest('.wb-compact-viewed'); const style = getComputedStyle(label);
+    return { focused: document.activeElement === input, focusVisible: input.matches(':focus-visible'),
+      outline: style.outlineStyle, width: style.outlineWidth };
+  }), { focused: true, focusVisible: true, outline: 'solid', width: '2px' },
+  'keyboard focus on the invisible native checkbox paints a visible eye-control ring');
   const storageBeforeViewed = await page.evaluate(() => ({ ...localStorage }));
-  await viewed.check();
+  await viewed.press('Space');
   assert.equal(await viewed.isChecked(), true);
   const changedStorageKeys = await page.evaluate(before => Object.keys(localStorage)
     .filter(key => localStorage.getItem(key) !== before[key]), storageBeforeViewed);
@@ -2243,24 +2311,51 @@ try {
   assert.equal(await viewed.isChecked(), false, 'a changed digest invalidates the old Viewed mark');
   await longFile.getByText('Changed since viewed', { exact: true }).waitFor();
   await viewed.check();
+  const compactVisualMeasurements = { typography: await readCompactTypography(), eyeControl, themes: {} };
   for (const colorScheme of questionThemes) {
     await setQuestionTheme(colorScheme);
     await assertCompactFirstScreen(colorScheme);
-    const palette = await compact.evaluate(panel => {
-      const color = selector => getComputedStyle(panel.querySelector(selector)).color;
-      return { text: getComputedStyle(panel).color, fill: getComputedStyle(panel).backgroundColor,
-        added: color('.wb-compact-pill b'), deleted: color('.wb-compact-pill em'),
-        addFill: getComputedStyle(panel.querySelector('[data-line="added"]')).backgroundColor,
-        delFill: getComputedStyle(panel.querySelector('[data-line="deleted"]')).backgroundColor };
-    });
-    assert.notEqual(palette.text, palette.fill, `${colorScheme}: code text differs from its surface`);
-    const codePalette = await longDiff.locator('code').first().evaluate(questionPalette);
-    assert.ok(questionContrast(onBackground(codePalette.text, codePalette.surface), codePalette.surface) >= 4.5,
-      `${colorScheme}: compact code remains readable on the rendered surface`);
-    assert.notEqual(palette.added, palette.deleted, `${colorScheme}: additions and deletions remain distinct`);
-    assert.notEqual(palette.addFill, palette.delFill, `${colorScheme}: diff rows retain distinct red/green fills`);
+    await assertUnifiedGutter();
+    const codeContrasts = {};
+    for (const kind of ['context', 'added', 'deleted']) {
+      const palette = await longDiff.locator(`tr[data-line="${kind}"] code`).first().evaluate(questionPalette);
+      const contrast = questionContrast(onBackground(palette.text, palette.surface), palette.surface);
+      codeContrasts[kind] = { ...palette, contrast };
+      assert.ok(contrast >= 4.5,
+        `${colorScheme}: ${kind} body text has ${contrast.toFixed(2)}:1 contrast on its composited row surface`);
+    }
+    assert.notDeepEqual(codeContrasts.added.surface, codeContrasts.deleted.surface,
+      `${colorScheme}: diff rows retain distinct red/green fills`);
+    const statusColors = {};
+    for (const [kind, selector, ink] of [
+      ['added', '.wb-compact-pill b', '.wb-compact-counts b'],
+      ['deleted', '.wb-compact-pill em', '.wb-compact-counts em'],
+    ]) {
+      const palette = await compact.locator(selector).evaluate(questionPalette);
+      const [red, green, blue] = onBackground(palette.text, palette.surface);
+      const max = Math.max(red, green, blue) / 255, min = Math.min(red, green, blue) / 255;
+      const saturation = max === min ? 0 : (max - min) / (1 - Math.abs(max + min - 1));
+      assert.ok(saturation >= 0.45 && channelSpread([red, green, blue]) >= 70,
+        `${colorScheme}: ${kind} indicator stays saturated (s=${saturation.toFixed(3)}, rgb=${[red, green, blue]})`);
+      assert.ok(kind === 'added' ? green >= red + 25 && green >= blue + 15 : red >= green + 40 && red >= blue + 25,
+        `${colorScheme}: ${kind} uses semantic ${kind === 'added' ? 'green' : 'red'}, not gray`);
+      statusColors[kind] = { color: palette.text, saturation };
+      for (const locator of [longFile.locator(`header ${ink}`),
+        longDiff.locator(`tr[data-line="${kind}"] .wb-compact-number`).first(),
+        longDiff.locator(`tr[data-line="${kind}"] .wb-compact-sign`).first()]) {
+        assert.deepEqual((await locator.evaluate(questionPalette)).text, palette.text,
+          `${colorScheme}: ${kind} header count, number gutter and sign match the saturated totals`);
+      }
+    }
+    assert.deepEqual((await longFile.locator('.wb-compact-status').evaluate(questionPalette)).text, statusColors.added.color,
+      `${colorScheme}: modified file header carries the semantic green status`);
+    assert.deepEqual(await readCompactTypography(), expectedCompactTypography, `${colorScheme}: actual typography remains stable`);
+    compactVisualMeasurements.themes[colorScheme] = { codeContrasts, statusColors };
     if (process.env.DSH_TEST_ARTIFACTS) await right.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, `compact-changes-${colorScheme}.png`) });
   }
+  console.log('COMPACT_VISUAL_MEASUREMENTS', JSON.stringify(compactVisualMeasurements));
+  if (process.env.DSH_TEST_ARTIFACTS) await writeFile(join(process.env.DSH_TEST_ARTIFACTS, 'compact-visual-measurements.json'),
+    JSON.stringify(compactVisualMeasurements, null, 2));
   await setQuestionTheme('dark');
   await resizeSummaryWindow(1180);
   await assertCompactFirstScreen('narrow');

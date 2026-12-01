@@ -24,7 +24,7 @@ function Counts({ files }: { files: readonly CompactFile[] }) {
 function lineCells(line: CompactLine | undefined, side?: 'old' | 'next') {
   return <>
     {side ? <td className="wb-compact-number">{line?.[side]}</td> : <>
-      <td className="wb-compact-number">{line?.old}</td><td className="wb-compact-number">{line?.next}</td>
+      <td className="wb-compact-number" data-old={line?.old} data-next={line?.next} title={`${line?.old ?? '—'} → ${line?.next ?? '—'}`}>{line?.next ?? line?.old}</td>
     </>}
     <td className="wb-compact-sign" aria-hidden="true">{line?.kind === 'added' ? '+' : line?.kind === 'deleted' ? '−' : ''}</td>
     <td className="wb-compact-code"><code>{line?.text || '\u00a0'}</code></td>
@@ -34,7 +34,7 @@ function Hunk({ hunk, split, wrap, t }: { hunk: CompactHunk; split: boolean; wra
   const lines = useMemo(() => compactLines(hunk), [hunk]);
   const pairs = useMemo(() => split ? compactPairs(lines) : [], [lines, split]);
   return <>
-    <div className="wb-compact-hunk">@@ −{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@</div>
+    <span className="wb-compact-sr">@@ −{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@</span>
     <div className="wb-compact-diff" data-wrap={wrap} data-split={split} tabIndex={0} role="region" aria-label={t('compactChangesCode')}>
       <table role="presentation"><tbody>{split ? pairs.map((pair, index) => pair.note
         ? <tr key={index}><td colSpan={6} className="wb-compact-hunk">{pair.note}</td></tr>
@@ -46,7 +46,7 @@ function Hunk({ hunk, split, wrap, t }: { hunk: CompactHunk; split: boolean; wra
           <td className="wb-compact-sign" data-line={pair.right?.kind} aria-hidden="true">{pair.right?.kind === 'added' ? '+' : ''}</td>
           <td className="wb-compact-code" data-line={pair.right?.kind}><code>{pair.right?.text || '\u00a0'}</code></td>
         </tr>) : lines.map((line, index) => line.kind === 'note'
-          ? <tr key={index}><td colSpan={4} className="wb-compact-hunk">{line.text}</td></tr>
+          ? <tr key={index}><td colSpan={3} className="wb-compact-hunk">{line.text}</td></tr>
           : <tr key={index} data-line={line.kind}>{lineCells(line)}</tr>)}
       </tbody></table>
     </div>
@@ -64,9 +64,9 @@ const FileDiff = memo(function FileDiff({ file, split, wrap, viewed, mark, openN
     <header>
       <button type="button" className="wb-compact-file-toggle" aria-expanded={expanded} aria-controls={bodyId}
         onClick={() => setExpanded(value => !value)} title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}>
-        <span className="wb-compact-status" aria-hidden="true">{file.status === 'modified' ? 'M' : file.status === 'added' ? 'A' : file.status === 'deleted' ? 'D' : 'R'}</span>
-        <span aria-hidden="true">{expanded ? '⌄' : '›'} </span>{file.path}
-        {file.previousPath && <small>← {file.previousPath}</small>}
+        <span className="wb-compact-status" data-status={file.status} aria-hidden="true">{file.status === 'modified' ? 'M' : file.status === 'added' ? 'A' : file.status === 'deleted' ? 'D' : 'R'}</span>
+        <svg className="wb-compact-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d={expanded ? 'm4 6 4 4 4-4' : 'm6 4 4 4-4 4'} /></svg>
+        <span className="wb-compact-path"><span className="wb-compact-directory">{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</span>{file.path.slice(file.path.lastIndexOf('/') + 1)}{file.previousPath && <small>← {file.previousPath}</small>}</span>
       </button>
       <Counts files={[file]} />
       <label className="wb-compact-viewed" title={t('compactChangesViewedNote')}>
