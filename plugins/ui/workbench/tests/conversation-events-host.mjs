@@ -431,11 +431,20 @@ async function checkCandidate() {
       await page.keyboard.press('Enter');
       assert.equal(await expand.getAttribute('aria-expanded'), 'true');
       const expanded = await body.evaluate(geometry);
-      const bounds = await bubble.evaluate(geometry);
-      const row = await batch.evaluate(geometry);
+      const sample = await page.waitForFunction(element => {
+        const bubble = element.querySelector('[data-message-bubble]');
+        if (!bubble) return false;
+        const row = element.getBoundingClientRect();
+        const { top, right, bottom, left, height } = bubble.getBoundingClientRect();
+        const viewport = document.documentElement.clientWidth;
+        if (Math.abs(right - row.right) > 1 || left < -1 || right > viewport + 1) return false;
+        return { top, right, bottom, left, height, viewport, rowRight: row.right };
+      }, await batch.elementHandle(), { timeout: 3000 });
+      const bounds = await sample.jsonValue();
+      await sample.dispose();
       assert.ok(expanded.height > collapsed.height * 2 && expanded.scrollHeight <= expanded.clientHeight + 2, 'expanded long prompt fully readable');
       assert.ok(expanded.scrollWidth <= expanded.clientWidth + 1, 'expanded long path wraps');
-      assert.ok(Math.abs(bounds.right - row.right) <= 1 && bounds.left >= -1 && bounds.right <= bounds.viewport + 1, 'message stays right-aligned and within viewport');
+      assert.ok(Math.abs(bounds.right - bounds.rowRight) <= 1 && bounds.left >= -1 && bounds.right <= bounds.viewport + 1, 'message stays right-aligned and within viewport');
       const nativePalette = await ordinary.evaluate(palette);
       const scheduledPalette = await bubble.evaluate(palette);
       assert.deepEqual(scheduledPalette, nativePalette, 'the schedule uses ordinary DSH bubble colors and typography');
