@@ -14,7 +14,7 @@ test('Host service declares its required host dependencies', () => {
 test('Client factory preserves native slot owners; disposal restores native navigation and the question reply', async () => {
   let record;
   vm.runInNewContext(await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'), {
-    AbortController,
+    AbortController, crypto: globalThis.crypto,
     window: { __ModuleLoader__: { load(value) { record = value; } }, addEventListener() {}, removeEventListener() {} },
   });
   assert.equal(record.id, 'dsh-workbench');

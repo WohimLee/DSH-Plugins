@@ -1581,6 +1581,92 @@ try {
       await rowTitle.click();
     }
     await card.getByText(text, { exact: true }).waitFor();
+    let nativeDraft;
+    if (kind === 'question') {
+      // requestInteraction deliberately calls userQuestions.ask without wait /
+      // callId, just like actual ask_user_question requests in Desktop. Keep
+      // this distinct from the keyed foreground fixture in question-reply.mjs:
+      // a keyed-only adapter must fail here, not silently retain native overlay.
+      const content = page.locator(`[data-conversation-content][data-conversation-session="${id}"]`);
+      const dock = content.locator('[data-workbench-unnamed-question-dock]');
+      const mainSlot = content.locator('[data-slot="conversation.composer.bar"]');
+      const bar = content.locator('[data-composer-card]');
+      const editor = bar.locator('[contenteditable="true"]');
+      await dock.waitFor({ state: 'visible' });
+      await mainSlot.waitFor({ state: 'visible' });
+      await bar.waitFor({ state: 'visible' });
+      assert.equal(await bar.count(), 1, 'unnamed ask retains exactly one resident native composer');
+      assert.equal(await dock.locator('[data-question-key]').count(), 1, 'the real unnamed question is rendered in its own dock');
+      assert.equal(await dock.locator('[data-composer-card]').count(), 0, 'the question dock does not clone the native composer');
+      const dockBox = await dock.boundingBox(), barBox = await bar.boundingBox();
+      assert.ok(dockBox && barBox && dockBox.y + dockBox.height <= barBox.y + 0.5,
+        'the unnamed question occupies flow above, not over, the resident native composer');
+      const original = await editor.textContent();
+      const text = `Unsent native draft — unnamed ${surface} question`;
+      await editor.fill(text);
+      nativeDraft = { dock, bar, editor, original, text, barNode: await bar.elementHandle(), editorNode: await editor.elementHandle() };
+      const model = bar.locator('[data-slot="conversation.input.model"]').getByRole('button').first();
+      await model.waitFor({ state: 'visible' });
+      assert.equal(await model.isEnabled(), true, 'the actual unnamed request leaves the native model control enabled');
+      await model.click();
+      await page.getByText('No models available.', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      assert.equal(await editor.textContent(), text, 'opening the model menu preserves the independent native draft');
+      assert.equal(await card.isVisible(), true, 'opening the model menu does not dismiss or answer the unnamed question');
+      await saveFolderScreenshot(content, `question-coexist-unnamed-${surface}-native-draft-model`);
+      if (surface === 'project') {
+        // Toggle only through the real plugin manager. Unloading a display-only
+        // adapter must reveal the same native request, not cancel or re-ask it.
+        const questionKey = await card.getAttribute('data-question-key');
+        assert.ok(questionKey, 'the unnamed request exposes its native question key');
+        const currentCard = content.locator(`[data-question-key=${JSON.stringify(questionKey)}]`);
+        const customDraft = 'Unsent native question answer — hot toggle';
+        await currentCard.locator('textarea').fill(customDraft);
+        const beforeToggleNavigations = navigations;
+        const enabled = page.getByRole('switch', { name: /^Enable (?:DSH Workbench|dsh-workbench)$/ });
+        await page.locator('[data-workbench-panel="plugins"]').click();
+        await enabled.click();
+        await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dsh-workbench'));
+        await page.waitForFunction(() => [...document.querySelectorAll('[role="switch"]')].some(button =>
+          /^Enable (DSH Workbench|dsh-workbench)$/.test(button.getAttribute('aria-label') ?? '')
+          && button.getAttribute('aria-checked') === 'false' && !button.disabled));
+        await page.locator(`[data-slot="sidebar.workspaces"] [data-row-key="session:${id}"]`).click();
+        await currentCard.waitFor({ state: 'visible' });
+        await currentCard.getByRole('heading', { name: 'Choose the fixture account', exact: true }).waitFor();
+        assert.equal(await page.locator('[data-workbench-unnamed-question-dock]').count(), 0,
+          'hot disable removes the unnamed display adapter');
+        assert.equal(await currentCard.getAttribute('data-question-key'), questionKey,
+          'hot disable restores the same original pending question');
+        assert.equal(await currentCard.locator('textarea').inputValue(), customDraft,
+          'hot disable preserves the native question answer draft');
+        await saveFolderScreenshot(content, 'question-coexist-unnamed-disabled-native-question');
+        await page.locator('[data-sidebar-scrollport] > nav').getByRole('button', { name: 'Plugins', exact: true }).click();
+        await enabled.click();
+        await page.waitForFunction(() => [...document.querySelectorAll('[role="switch"]')].some(button =>
+          /^Enable (DSH Workbench|dsh-workbench)$/.test(button.getAttribute('aria-label') ?? '')
+          && button.getAttribute('aria-checked') === 'true' && !button.disabled));
+        await page.locator('[data-workbench-rail]').getByRole('button', { name: /Conversation|对话/, exact: true }).click();
+        await dock.waitFor({ state: 'visible' });
+        await bar.waitFor({ state: 'visible' });
+        await currentCard.getByRole('heading', { name: 'Choose the fixture account', exact: true }).waitFor();
+        assert.equal(await currentCard.getAttribute('data-question-key'), questionKey,
+          'hot re-enable docks the same pending native request');
+        assert.equal(await currentCard.locator('textarea').inputValue(), customDraft,
+          'hot re-enable preserves the independent question answer draft');
+        assert.equal(await editor.textContent(), text,
+          'hot disable/re-enable preserves the independent native message draft');
+        assert.equal(navigations, beforeToggleNavigations, 'pending-question hot toggle never reloads the page');
+        assert.equal(await page.locator('[data-workbench-rail]').count(), 1, 'hot re-enable restores one Workbench rail');
+        // Keep the original expected Work-only payload: the custom draft is a
+        // retention probe, not an additional answer to submit.
+        await currentCard.locator('textarea').fill('');
+        await nativeDraft.barNode.dispose();
+        await nativeDraft.editorNode.dispose();
+        nativeDraft.barNode = await bar.elementHandle();
+        nativeDraft.editorNode = await editor.elementHandle();
+        await saveFolderScreenshot(content, 'question-coexist-unnamed-reenabled-native-drafts');
+      }
+    }
     await row.locator('.wb-tree-label[aria-current="true"]').waitFor({ state: 'attached' });
     await row.locator(pendingSelector).waitFor({ state: 'detached' });
     if (!openFromActivity) await bell.click();
@@ -1588,6 +1674,19 @@ try {
     await activityRow.locator(pendingSelector).waitFor({ state: 'detached' });
     await answer.click();
     await card.waitFor({ state: 'detached' });
+    if (nativeDraft) {
+      const { dock, bar, editor, original, text, barNode, editorNode } = nativeDraft;
+      await dock.waitFor({ state: 'detached' });
+      await bar.waitFor({ state: 'visible' });
+      assert.equal(await bar.evaluate((node, resident) => node === resident, barNode), true,
+        'answering an unnamed question retains the same native composer DOM');
+      assert.equal(await editor.evaluate((node, resident) => node === resident, editorNode), true,
+        'answering an unnamed question retains the same native draft editor DOM');
+      assert.equal(await editor.textContent(), text, 'the unnamed answer neither submits nor clears the independent native message draft');
+      await editor.fill(original ?? '');
+      await barNode.dispose();
+      await editorNode.dispose();
+    }
     const reply = join(temp, 'activity.pending-answer');
     const deadline = Date.now() + 5000;
     while (!await access(reply).then(() => true, () => false)) {
