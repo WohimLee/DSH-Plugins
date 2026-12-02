@@ -597,8 +597,34 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await bell.click();
   const activity = page.locator('[data-workbench-activity-list]');
   const priority = activity.locator('section').filter({ has: page.getByRole('heading', { name: 'Priority' }) });
-  await priority.getByText(/^Activity preview fixture/).waitFor();
-  await priority.getByRole('button', { name: /Workbench alpha/i }).click();
+  const previewRow = priority.getByRole('button', { name: /Workbench alpha/i });
+  await previewRow.getByText(/^Activity preview fixture/).waitFor();
+  async function checkActivityText(row, state) {
+    for (const theme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.locator('body[data-ds-dark-theme]').waitFor({ state: theme === 'dark' ? 'attached' : 'detached' });
+      if (state === 'hover') await row.hover();
+      const colors = await Promise.all(['.wb-activity-heading > span', '.wb-activity-heading small', '.wb-activity-preview']
+        .map(selector => row.locator(selector).evaluate(questionPalette)));
+      const contrasts = colors.map(({ text, surface }) => {
+        const composed = surface.map((channel, i) => channel + (text[i] - channel) * text[3] / 255);
+        return questionContrast(composed, surface);
+      });
+      console.log(`Activity text ${theme}/${state}: ${contrasts.map(value => value.toFixed(2)).join(' / ')}`);
+      await saveFolderScreenshot(row, `activity-text-${theme}-${state}`);
+      const [title, project, preview] = contrasts;
+      assert.ok(title > project && project > preview && preview >= 4.5,
+        `${theme}/${state}: distinct title, project, and preview levels with readable preview (${contrasts})`);
+    }
+  }
+  await page.mouse.move(900, 200);
+  await checkActivityText(previewRow, 'rest');
+  await checkActivityText(previewRow, 'hover');
+  await previewRow.click();
+  const selectedActivityRow = activity.getByRole('button', { name: /Workbench alpha/i });
+  await page.mouse.move(900, 200);
+  assert.equal(await selectedActivityRow.getAttribute('aria-current'), 'true');
+  await checkActivityText(selectedActivityRow, 'selected');
   await bell.locator('.wb-status-unread').waitFor({ state: 'detached' });
   await bell.click();
   await alpha.waitFor();
@@ -1091,7 +1117,7 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
     return { color, backgroundColor, borderTopWidth, fontSize, fontWeight, lineHeight, width, height };
   };
   // The host's CSS may serialize a color-mix as color(srgb ...), not as rgb().
-  const questionPalette = element => {
+  function questionPalette(element) {
     const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     const rgba = color => {
       context.clearRect(0, 0, 1, 1);
@@ -1138,7 +1164,7 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
       recommendation: recommendation ? appearance(recommendation) : null,
     };
   };
-  const questionContrast = (a, b) => {
+  function questionContrast(a, b) {
     const luminance = color => color.slice(0, 3).reduce((sum, channel, index) => {
       const srgb = channel / 255;
       return sum + [0.2126, 0.7152, 0.0722][index] *

@@ -163,7 +163,12 @@ export const workspaceStyles = `
 .wb-activity-heading > * { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-activity-heading > span { flex: 1; }
 .wb-activity-heading small { max-inline-size: 40%; }
-.wb-activity-heading small, .wb-activity-preview { color: var(--dsw-alias-label-secondary, #999); }
+.wb-activity-heading small { color: var(--dsw-alias-label-secondary, #999); }
+.wb-activity-preview {
+  /* The tertiary label alone has insufficient contrast on the light row. */
+  color: color-mix(in srgb, var(--dsw-alias-label-secondary, #999) var(--wb-activity-preview-secondary, 93%), var(--dsw-alias-label-tertiary, currentColor));
+}
+[data-ds-dark-theme] .wb-activity-preview { --wb-activity-preview-secondary: 45%; }
 .wb-activity-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; margin: 3px 6px 0; }
 
 /* Keep action and status tracks anchored; only the text viewport uses empty tracks. */
