@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
+import { realpath, stat } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
+import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { SessionId } from '@deepseek-ai/dsh-session';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import type { SessionState, SessionSummary, SessionWireEvent } from '@deepseek-ai/dsh-api-session-controller';
 import type {} from '@deepseek-ai/dsh-session-query';
 import type {} from '@deepseek-ai/dsh-workspace';
+import type {} from '@deepseek-ai/dsh-user-approval';
 import type { Deliveries } from './projection.js';
 import type { Session } from '@deepseek-ai/dsh-session';
 
@@ -60,6 +64,49 @@ export class SessionBridge {
       if (observation.header.origin === 'subagent') throw new Error('This target belongs to subagent routing; use native agent tools.');
       return observation.header;
     } finally { observation[Symbol.dispose](); }
+  }
+  async create(caller: Agent, args: { cwd?: string; workspaceId?: string; title: string }, signal: AbortSignal, callId?: ToolRunContext['callId']): Promise<{ sessionId: string; named: boolean; title: string | null; workspaceAttached: boolean | null; notice: string | null }> {
+    this.caller(caller); signal.throwIfAborted();
+    const title = args.title.trim();
+    if (!title || title.length > 120 || /[\u0000-\u001f\u007f]/u.test(args.title)) throw new Error('Title must contain 1–120 non-control characters.');
+    const { cwd, workspaceId } = args;
+    if ((cwd === undefined) === (workspaceId === undefined)) throw new Error('Specify exactly one of cwd or workspaceId.');
+    if (workspaceId !== undefined && (!workspaceId.trim() || workspaceId.length > 256 || /[\u0000-\u001f\u007f]/u.test(workspaceId))) throw new Error('Invalid workspace ID.');
+    type CreateRequest = Parameters<Context['sessionController']['create']>[0];
+    const workspace = workspaceId as NonNullable<CreateRequest['workspaceId']> | undefined;
+    const location = cwd ?? (workspace === undefined ? undefined : this.ctx.workspaceRegistry.get(workspace)?.path);
+    if (!location || !isAbsolute(location) || /[\u0000-\u001f\u007f]/u.test(location)) throw new Error('An existing absolute Host directory is required.');
+    const canonical = await realpath(location);
+    const initial = await stat(canonical, { bigint: true });
+    if (!initial.isDirectory()) throw new Error('An existing absolute Host directory is required.');
+    this.caller(caller); signal.throwIfAborted();
+    const approval = this.ctx.get('approval');
+    if (!approval) throw new Error('Session creation requires the Host approval service.');
+    const detail = `${JSON.stringify(title)} — ${JSON.stringify(canonical)}`;
+    const outcome = await approval.request({ agent: caller, toolName: 'session_create', callId, signal, reason: `Create ordinary session ${detail} with Host default permissions`, displayReason: { en: `Create ordinary session ${detail} with Host default permissions`, zh: `使用宿主默认权限新建普通会话 ${detail}` } });
+    if (outcome !== 'allowed-once') throw new Error(`Session creation not approved: ${outcome}.`);
+    const currentPath = await realpath(location);
+    const current = await stat(currentPath, { bigint: true });
+    if (currentPath !== canonical || !current.isDirectory() || current.dev !== initial.dev || current.ino !== initial.ino) throw new Error('Approved directory changed after approval.');
+    if (workspace !== undefined && this.ctx.workspaceRegistry.get(workspace)?.path !== location) throw new Error('Workspace changed after approval.');
+    this.caller(caller); signal.throwIfAborted();
+    let created;
+    try {
+      created = await this.ctx.sessionController.create(cwd !== undefined ? { cwd: canonical } : { workspaceId: workspace });
+    } catch (error) {
+      const failure = object(error);
+      const sessionId = object(failure.details).sessionId;
+      if (failure.code !== 'session/workspace-attach-failed' || typeof sessionId !== 'string') throw error;
+      return { sessionId, title: null, named: false, workspaceAttached: false, notice: 'Session created but not attached. Do not retry creation or send a handoff until the location is verified.' };
+    }
+    // Once created, retain the ID even if cancellation or rename interrupts the second step.
+    try {
+      signal.throwIfAborted();
+      const renamed = await this.ctx.sessionController.rename({ sessionId: created.sessionId, title });
+      return { sessionId: created.sessionId, title: renamed.title, named: true, workspaceAttached: workspace === undefined ? null : true, notice: null };
+    } catch {
+      return { sessionId: created.sessionId, title: null, named: false, workspaceAttached: workspace === undefined ? null : true, notice: 'Session created; title not confirmed. Use this session ID; do not create another session to retry naming.' };
+    }
   }
   async list(caller: Agent, args: { query?: string; offset?: number; limit?: number; archived?: boolean }, signal: AbortSignal) {
     this.caller(caller); signal.throwIfAborted();

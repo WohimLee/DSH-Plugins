@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SessionBridge } from '../lib/bridge.js';
 import { apply, registerTools } from '../lib/index.js';
 
-const toolNames = ['session_list', 'session_read', 'session_send', 'session_watch'];
+const toolNames = ['session_create', 'session_list', 'session_read', 'session_send', 'session_watch'];
 
 function scope() {
   const tools = new Map();
@@ -48,7 +48,9 @@ function environment() {
   };
   const ctx = Object.assign(root, {
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
-    workspaceRegistry: { archivedSessionIds: [] },
+    get(name) { return name === 'approval' ? this.approval : root.tools; },
+    approval: { async request() { return 'allowed-once'; } },
+    workspaceRegistry: { archivedSessionIds: [], get: () => ({ path: process.cwd() }) },
     sessionProjections: {
       async register(definition) {
         projections.add(definition);
@@ -64,6 +66,8 @@ function environment() {
       root.effect(() => () => callbacks.delete(callback));
     },
     sessionController: {
+      async create(args) { calls.push(['create', args]); return { sessionId: 'new-session' }; },
+      async rename(args) { calls.push(['rename', args]); return { title: args.title, seq: 1 }; },
       async list(args, abort) { abort.throwIfAborted(); calls.push(['list', args]); return { items: [] }; },
       async events(args) { calls.push(['events', args]); return { cursor: -1, records: [], hasMore: false }; },
       async state(args) { calls.push(['state', args]); return { cursor: -1, active: true, running: false, pendingInput: [], queue: [] }; },
@@ -95,12 +99,63 @@ function environment() {
 
 const execution = agent => ({ agent, signal: new AbortController().signal });
 
+test('create fails closed before mutation without explicit approval', async () => {
+  const f = environment();
+  registerTools(f.ctx, new SessionBridge(f.ctx, new AbortController().signal, f.deliveriesOf));
+  const create = f.ctx.registered.get('session_create');
+  const args = { cwd: process.cwd(), title: 'Scoped chat' };
+  for (const outcome of ['rejected', 'unavailable', 'cancelled']) {
+    f.ctx.approval.request = async req => {
+      assert.equal(req.agent, f.caller);
+      assert.match(req.reason, /Scoped chat/);
+      assert.ok(req.reason.includes(process.cwd()));
+      return outcome;
+    };
+    await assert.rejects(create.execute(args, execution(f.caller)), /not approved/);
+  }
+  delete f.ctx.approval;
+  await assert.rejects(create.execute(args, execution(f.caller)), /approval service/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('create refuses a workspace moved while approval was pending', async () => {
+  const f = environment();
+  registerTools(f.ctx, new SessionBridge(f.ctx, new AbortController().signal, f.deliveriesOf));
+  f.ctx.approval.request = async () => {
+    f.ctx.workspaceRegistry.get = () => ({ path: '/' });
+    return 'allowed-once';
+  };
+  await assert.rejects(f.ctx.registered.get('session_create').execute({ workspaceId: 'workspace-1', title: 'Scoped chat' }, execution(f.caller)), /Workspace changed/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('create returns an existing ID on attachment or rename failure without starting a turn', async () => {
+  const f = environment();
+  registerTools(f.ctx, new SessionBridge(f.ctx, new AbortController().signal, f.deliveriesOf));
+  const create = f.ctx.registered.get('session_create');
+  const args = { workspaceId: 'workspace-1', title: 'Scoped chat' };
+  f.ctx.sessionController.rename = async () => { throw new Error('rename did not commit'); };
+  const unnamed = await create.execute(args, execution(f.caller));
+  assert.equal(unnamed.sessionId, 'new-session');
+  assert.equal(unnamed.named, false);
+  assert.equal(unnamed.workspaceAttached, true);
+  assert.deepEqual(f.calls, [['create', { workspaceId: 'workspace-1' }]]);
+  f.ctx.sessionController.create = async () => { throw Object.assign(new Error('attachment failed'), {
+    code: 'session/workspace-attach-failed', details: { sessionId: 'unattached-session' },
+  }); };
+  const unattached = await create.execute(args, execution(f.caller));
+  assert.equal(unattached.sessionId, 'unattached-session');
+  assert.equal(unattached.workspaceAttached, false);
+  assert.match(unattached.notice, /Do not retry/);
+});
+
 test('registerTools uses real defineTool schema validation and serializable JSON presentation', async () => {
   const f = environment();
   const lifetime = new AbortController();
   const dispose = registerTools(f.ctx, new SessionBridge(f.ctx, lifetime.signal, f.deliveriesOf));
   assert.deepEqual([...f.ctx.registered.keys()].sort(), toolNames);
   const valid = {
+    session_create: { workspaceId: 'example-workspace', title: 'Example session' },
     session_list: {},
     session_read: { sessionId: 'target' },
     session_send: { sessionId: 'target', message: 'synthetic message', requestId: 'smoke-1' },
@@ -210,7 +265,7 @@ test('apply registers tools for already running ordinary Agents and future Agent
   f.emit('agent/created', future);
   assert.deepEqual([...future.ctx.registered.keys()].sort(), toolNames);
   f.emit('agent/created', future);
-  assert.equal(future.ctx.registered.size, 4, 'duplicate creation must not register again');
+  assert.equal(future.ctx.registered.size, toolNames.length, 'duplicate creation must not register again');
   const futureChild = f.add('future-child', 'subagent');
   f.emit('agent/created', futureChild);
   assert.equal(futureChild.ctx.registered.size, 0);
@@ -222,9 +277,9 @@ test('apply registers tools for already running ordinary Agents and future Agent
   f.ctx.dispose();
   for (const agent of [f.caller, f.target, running, future]) {
     assert.equal(agent.ctx.registered.size, 0);
-    assert.equal(agent.ctx.removed.length, 4);
+    assert.equal(agent.ctx.removed.length, toolNames.length);
     agent.ctx.dispose();
-    assert.equal(agent.ctx.removed.length, 4, 'agent teardown after plugin unload is harmless');
+    assert.equal(agent.ctx.removed.length, toolNames.length, 'agent teardown after plugin unload is harmless');
   }
 });
 

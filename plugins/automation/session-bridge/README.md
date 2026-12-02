@@ -16,6 +16,7 @@
 
 | 工具 | 行为 |
 | --- | --- |
+| `session_create` | 经用户授权后新建并命名普通会话。传入现有 Host 绝对目录 `cwd` 或已注册的 `workspaceId`（二选一），以及 `title`。调用会在来源会话显示标题和目标路径并请求一次确认；拒绝或无法确认时不会创建。新会话使用宿主默认权限，不继承来源会话的权限。返回 `sessionId`，不投递消息、不启动对话轮次；如果工作区挂接或命名未确认，仍返回已创建的 ID，不应重建。若在创建过程中停止来源轮次，宿主可能隐藏结果，但不会回滚已创建的会话；用 `session_list` 按意图中的标题或目录核对后再决定是否重试。 |
 | `session_list` | 按标题、ID 或目录查询普通会话，最多 50 条，支持 offset；默认不列归档。 |
 | `session_read` | 按固定 throughSeq 与 backward cursor 分页读取，默认 12、最多 30 条宿主消息预算；输出另限 60 条语义记录/24,000 字符，单条最多 4,000 字符。 |
 | `session_send` | 向指定普通会话发送不超过 16,000 字符的消息；requestId 必填，同一次逻辑发送重试时复用。 |
@@ -55,7 +56,7 @@ requestId 按发送者、目标隔离；目标持久化 inbox 记录用于去重
 
 ## DSH 原生行为与接入方式
 
-原生 `send_message` 仅服务子代理树。此插件新增四个 peer-session 工具，不替换或修改原生工具。使用公开 agents、sessions、sessionController、sessionQuery、workspaceRegistry 与工具注册服务；不修改官方宿主或桌面源码，不依赖私有 DOM 或数据库路径。
+原生 `send_message` 仅服务子代理树。此插件提供五个普通会话工具，不替换或修改原生工具。使用公开 agents、sessions、sessionController、sessionQuery、workspaceRegistry 与工具注册服务；不修改官方宿主或桌面源码，不依赖私有 DOM 或数据库路径。
 
 原生非人类输入按来源和唤醒状态展示为 `context` 或 `turn-trigger`。Client 通过公开 `uiConversation.events.register()` 注册专有 `session-bridge-relay` Definition，只对 append 的真实 bridge relay 输入进行 Chat 目标 exclusive claim；不改变 Trajectory 等其他目标。其 `conversation.chat.node` 同名 renderer 使用本插件独占 key（无全局 renderer 覆盖），正文复用公开 `conversation.user.text` Factory，气泡沿用宿主公开几何与主题变量。来源标题读取 `useSessions`，可用且未归档时调用公开 `uiWorkspace.openSession()`；注册、样式、观察器和复制反馈计时器随插件/组件释放。气泡背景和正文直接读取普通用户气泡同一宿主主题令牌（`--dsw-specific-bubble` / `--dsw-alias-label-primary`），不另配近似颜色；共享 `data-message-bubble` 标识，Workbench 组合下继承其用户气泡背景和文字排版，不改 Workbench 产物。Agent 身份仅通过气泡外的来源标识区分。
 

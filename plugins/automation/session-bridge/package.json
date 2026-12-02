@@ -1,8 +1,8 @@
 {
   "name": "dsh-session-bridge",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": true,
-  "description": "跨独立会话查找、读取、消息投递与进度跟进。",
+  "description": "跨独立会话创建、查找、读取、消息投递与进度跟进。",
   "type": "module",
   "engines": {
     "node": ">=24.9.0",
@@ -101,6 +101,7 @@
     "@types/react": "18.3.31",
     "playwright-core": "1.62.1",
     "zustand": "4.5.7",
-    "immer": "10.1.1"
+    "immer": "10.1.1",
+    "@deepseek-ai/dsh-user-approval": "0.2.2-rc.5"
   }
 }
