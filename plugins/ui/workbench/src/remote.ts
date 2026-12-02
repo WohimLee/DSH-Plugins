@@ -21,6 +21,7 @@ export interface WorkbenchSessionsRemote {
   prepareUngroupedDirectory(signal?: AbortSignal): Promise<RemoteResult<string>>;
   directory(sessionId: string, signal?: AbortSignal): Promise<RemoteResult<string>>;
   setDirectory(sessionId: string, path: string, signal?: AbortSignal): Promise<RemoteResult<string>>;
+  pendingSessionDeletions(signal?: AbortSignal): Promise<RemoteResult<string[]>>;
   deleteSession(sessionId: string, signal?: AbortSignal): Promise<RemoteResult<'deleted' | 'restart-required'>>;
 }
 
@@ -31,6 +32,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'workbenchSessions/sshStatus': WorkbenchSessionsRemote['sshStatus'];
     'workbenchSessions/sshConnect': WorkbenchSessionsRemote['sshConnect'];
     'workbenchSessions/sshDisconnect': WorkbenchSessionsRemote['sshDisconnect'];
+    'workbenchSessions/pendingSessionDeletions': WorkbenchSessionsRemote['pendingSessionDeletions'];
     'workbenchSessions/deleteSession': WorkbenchSessionsRemote['deleteSession'];
     'workbenchSessions/prepareUngroupedDirectory': WorkbenchSessionsRemote['prepareUngroupedDirectory'];
   }
@@ -71,5 +73,7 @@ export const contribution: TypertRemoteContribution = {
     { ...method('workspaceSnapshot', [{ name: 'request', wire: 'request', source: 'json',
       codec: { mode: 'strict', typeSymbol: 'WorkspaceSnapshotRequest', create: () => snapshotRequest } }]),
       result: { mode: 'strict', typeSymbol: 'WorkspaceSnapshot', create: () => snapshotResponse } },
+    { ...method('pendingSessionDeletions', []),
+      result: { mode: 'strict', typeSymbol: 'string[]', create: () => z.array(z.string().min(1).max(256)) } },
     method('deleteSession', [session]), sshMethod('sshStatus'), sshMethod('sshConnect', [parameter('target', 255), sshPort]), sshMethod('sshDisconnect')],
 };

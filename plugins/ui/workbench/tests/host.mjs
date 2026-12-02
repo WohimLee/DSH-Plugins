@@ -3304,53 +3304,15 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await confirmDelete(archivedCold, true);
   await archivedCold.waitFor({ state: 'detached' });
   await assert.rejects(access(dirname(locations.cold)), { code: 'ENOENT' });
-  await live.scrollIntoViewIfNeeded();
-  const liveBeforeNotice = await live.boundingBox();
-  const deletePending = 'This session will be permanently deleted the next time DSH starts.';
-  // Observe in the browser: polling from Node can miss the short opacity transition.
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.evaluate(selector => {
-    window.deleteNoticeLifecycle = new Promise(resolve => {
-      let notice, shown, fading, interpolated = false;
-      const observer = new MutationObserver(() => {
-        if (!notice) {
-          notice = document.querySelector(selector);
-          if (!notice) return;
-          shown = performance.now();
-        }
-        if (!notice.isConnected) {
-          finish({ visibleMs: fading - shown, fadeMs: performance.now() - fading, interpolated });
-        } else if (fading === undefined && notice.hasAttribute('data-fading')) {
-          fading = performance.now();
-          const sampleOpacity = () => {
-            if (!notice.isConnected || interpolated) return;
-            const opacity = Number(getComputedStyle(notice).opacity);
-            interpolated = opacity > 0 && opacity < 1;
-            if (!interpolated) requestAnimationFrame(sampleOpacity);
-          };
-          requestAnimationFrame(sampleOpacity);
-        }
-      });
-      const finish = result => {
-        clearTimeout(timeout);
-        observer.disconnect();
-        resolve(result);
-      };
-      const timeout = setTimeout(() => finish({ error: 'the notice did not complete its lifecycle' }), 10000);
-      observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-fading'] });
-    });
-  }, noticeSelector);
   await confirmDelete(live, true);
-  await assertSidebarNotice(live, liveBeforeNotice, 'status', deletePending);
-  assert.equal(await sidebarNotice.evaluate(el => getComputedStyle(el).opacity), '1', 'the queued notice starts fully visible');
-  const lifecycle = await page.evaluate(() => window.deleteNoticeLifecycle);
-  assert.equal(lifecycle.error, undefined);
-  assert.ok(lifecycle.visibleMs >= 4900 && lifecycle.visibleMs <= 5400,
-    `the notice waits about 5 s before fading: ${JSON.stringify(lifecycle)}`);
-  assert.ok(lifecycle.fadeMs > 0 && lifecycle.interpolated, 'the notice fades through partial opacity before removal');
-  await sidebarNotice.waitFor({ state: 'detached' });
-  assert.deepEqual(await live.boundingBox(), liveBeforeNotice, 'automatic dismissal leaves the sidebar row unchanged');
-  console.log('PASS delete failure and queued-delete notices sit below the full composer seat at 300 CSS px, leave sidebar rows unchanged, and support close and timed fade.');
+  await live.waitFor({ state: 'detached' });
+  assert.equal(await sidebarNotice.count(), 0, 'accepted deletion is silent');
+  await access(locations.live);
+  await page.reload();
+  await dismissSignIn();
+  await page.locator('[data-workbench-tree]').waitFor();
+  await createdUngrouped.waitFor();
+  assert.equal(await live.count(), 0, 'queued deletion remains hidden after browser refresh');
   await access(locations.live);
   const deletionPort = new URL(host.url).port;
   await host.stop();

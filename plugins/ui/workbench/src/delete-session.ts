@@ -26,6 +26,55 @@ function sessionDirectory(snapshot: SessionPersistenceSnapshot | undefined, id: 
   return dirname(location.path);
 }
 
+async function* pendingRecords(ctx: Context, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const root = pendingRoot();
+  const entries = await readdir(root, { withFileTypes: true }).catch((error: unknown) => {
+    if (hasCode(error, 'ENOENT')) return [];
+    throw error;
+  });
+  for (const entry of entries) {
+    signal.throwIfAborted();
+    if (!entry.isFile() || !/^[a-f\d]{64}\.json$/.test(entry.name)) continue;
+    const path = join(root, entry.name);
+    let target: Pending | null;
+    try {
+      target = JSON.parse(await readFile(path, 'utf8')) as Pending | null;
+    } catch (error) {
+      if (!hasCode(error, 'ENOENT')) ctx.logger.warn('Workbench could not read a pending session deletion: %s', error);
+      continue;
+    }
+    if (typeof target?.id === 'string' && target.id.length > 0 && target.id.length <= 256
+      && typeof target.directory === 'string' && isAbsolute(target.directory) && pendingName(target.id) === entry.name) {
+      yield { path, target };
+    }
+  }
+}
+
+function hasCode(error: unknown, code: string): boolean {
+  return error instanceof Error && 'code' in error && error.code === code;
+}
+
+function matchesArchive(stored: SessionPersistenceSnapshot, target: Pending): boolean {
+  try { return sessionDirectory(stored, target.id) === target.directory; }
+  catch (error) {
+    if (error instanceof RemoteError) return false;
+    throw error;
+  }
+}
+
+export async function pendingSessionDeletions(ctx: Context, signal: AbortSignal): Promise<string[]> {
+  const persistence = ctx.get('sessionPersistence');
+  const ids: string[] = [];
+  if (!persistence) return ids;
+  for await (const { target } of pendingRecords(ctx, signal)) {
+    const stored = await persistence.stat(target.id, { signal });
+    if (stored && matchesArchive(stored, target)) ids.push(target.id);
+  }
+  signal.throwIfAborted();
+  return ids;
+}
+
 async function removeStored(ctx: Context, target: Pending, signal: AbortSignal): Promise<boolean> {
   const { id, directory: source } = target;
   const persistence = ctx.get('sessionPersistence');
@@ -101,21 +150,11 @@ export async function deleteSession(ctx: Context, id: SessionId, signal: AbortSi
 export async function finishSessionDeletions(ctx: Context, signal: AbortSignal): Promise<void> {
   const persistence = ctx.get('sessionPersistence');
   if (!persistence) return;
-  const root = pendingRoot();
-  const entries = await readdir(root, { withFileTypes: true }).catch((error: unknown) => {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return [];
-    throw error;
-  });
-  for (const entry of entries) {
+  for await (const { path, target } of pendingRecords(ctx, signal)) {
     signal.throwIfAborted();
-    if (!entry.isFile() || !/^[a-f\d]{64}\.json$/.test(entry.name)) continue;
-    const path = join(root, entry.name);
     try {
-      const target = JSON.parse(await readFile(path, 'utf8')) as Pending | null;
-      if (typeof target?.id !== 'string' || typeof target.directory !== 'string' || pendingName(target.id) !== entry.name) continue;
       const stored = await persistence.stat(target.id, { signal });
-      if (!stored || (sessionDirectory(stored, target.id) === target.directory
-        && await removeStored(ctx, target, signal))) await unlink(path);
+      if (!stored || (matchesArchive(stored, target) && await removeStored(ctx, target, signal))) await unlink(path);
     } catch (error) {
       ctx.logger.warn('Workbench could not complete a pending session deletion: %s', error);
     }

@@ -9,7 +9,7 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths';
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { contribution, service } from './remote.js';
 import type { WorkspaceSnapshot, WorkspaceSnapshotRequest } from './remote.js';
-import { deleteSession, finishSessionDeletions } from './delete-session.js';
+import { deleteSession, finishSessionDeletions, pendingSessionDeletions } from './delete-session.js';
 
 import { SshConnection } from './ssh.js';
 
@@ -114,6 +114,13 @@ export class WorkbenchSessions extends TypertRemoteService {
       throw new RemoteError('workbench/invalid-directory', 'Expected an absolute host directory', undefined);
     }
     return this.ctx.workingDirectory.set(await this.agent(sessionId, signal), path, signal);
+  }
+
+  @Remote
+  pendingSessionDeletions(signal: AbortSignal): Promise<string[]> {
+    this.owner();
+    signal.throwIfAborted();
+    return pendingSessionDeletions(this.ctx, signal);
   }
 
   @Remote

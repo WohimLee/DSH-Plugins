@@ -124,7 +124,25 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
   const [editId, setEditId] = useState<string>();
   const [sessionRename, setSessionRename] = useState<{ id: SessionId; title: string }>();
   const [removal, setRemoval] = useState<RemovalTarget>();
-  const sessions = useSessions(state => state);
+  const catalog = useSessions(state => state);
+  const canReadPending = useRemoteAccess('workbenchSessions/pendingSessionDeletions');
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>();
+  const [removedIds, setRemovedIds] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (!canReadPending) return;
+    let cancelled = false;
+    void commands.pendingSessionDeletions().then(ids => {
+      if (!cancelled) setPendingIds(new Set(ids));
+    }, () => {
+      if (!cancelled) setPendingIds(previous => previous ?? new Set());
+    });
+    return () => { cancelled = true; };
+  }, [canReadPending, commands]);
+  const sessions = useMemo(() => {
+    const ids = canReadPending && !pendingIds ? [] : catalog.ids.filter(id => !removedIds.has(id) && !pendingIds?.has(id));
+    if (ids.length === catalog.ids.length) return catalog;
+    return { ...catalog, ids, byId: Object.fromEntries(ids.map(id => [id, catalog.byId[id]])) as typeof catalog.byId };
+  }, [catalog, canReadPending, pendingIds, removedIds]);
   const runningTasks = useMemo(() => runningTaskSessions(sessions, statuses), [sessions, statuses]);
   const [goalReadEpoch, setGoalReadEpoch] = useState(0);
   const goalRead = useRef<SessionId>();
@@ -292,8 +310,8 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
       if (deleting.current.has(id) || !window.confirm(`${t('deleteConfirm')}\n\n${session.displayTitle}`)) return;
       deleting.current.add(id);
       setNotice(undefined);
-      void commands.deleteSession(id).then(result => {
-        if (result === 'restart-required') { setNotice('deletePending'); return; }
+      void commands.deleteSession(id).then(() => {
+        setRemovedIds(previous => new Set([...previous, id]));
         forgetDeletedSessions(new Set([id]));
       }).catch(() => setNotice('deleteFailed')).finally(() => deleting.current.delete(id));
     } : undefined,
