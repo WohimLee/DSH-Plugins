@@ -6,6 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client';
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client';
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client';
 import type {} from '@deepseek-ai/dsh-client-locale/client';
+import { registerServersPanel } from './navigation/ServersPanel.js';
 import { ActivityBar } from './navigation/ActivityBar.js';
 import { scheduledSource } from './navigation/scheduled-source.js';
 import { scheduleAction } from './navigation/scheduled-actions.js';
@@ -70,6 +71,7 @@ function assemble(ctx: Context): void {
     name: 'conversation.chat.user.images', priority: 90,
   }, ({ images, loadImage, align, renderFactorySlot }: MessageImagesProps) =>
     renderFactorySlot('conversation.images.content', { images, loadImage, align, compact: true })));
+  registerServersPanel(ctx);
   const panels = panelSource(ctx);
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: 'dsh-workbench:activity', order: -100, locale: 'workbench',
