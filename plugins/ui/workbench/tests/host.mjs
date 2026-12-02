@@ -3160,6 +3160,7 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await rail.locator('[data-workbench-panel="dsh-workbench:servers"]').click();
   const serversPanel = page.locator('[data-workbench-servers]');
   await serversPanel.waitFor({ state: 'visible' });
+  await serversPanel.getByRole('button', { name: 'Add Server', exact: true }).click();
   assert.equal(await serversPanel.locator('#wb-ssh-target').count(), 1);
   assert.equal(await serversPanel.locator('#wb-ssh-port').count(), 1);
   assert.equal(await serversPanel.locator('button[type="submit"]').isDisabled(), true);

@@ -3,6 +3,16 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client';
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SshState } from '../../ssh.js';
+import { serversStyles } from './servers-styles.js';
+
+type Page = 'overview' | 'add' | 'detail';
+
+function NavigationIcon({ name }: { name: 'overview' | 'add' | 'next' | 'back' }) {
+  const path = { overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+    add: 'M12 5v14M5 12h14', next: 'm9 6 6 6-6 6', back: 'm15 6-6 6 6 6' }[name];
+  return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;
+}
 
 export const serversPanelId = 'dsh-workbench:servers' as MainPanelId;
 
@@ -28,7 +38,11 @@ function ServersPanel({ t, remote, useRemoteAccess }: Props) {
   const [target, setTarget] = useState('');
   const [portInput, setPortInput] = useState('22');
   const port = portInput.trim() === '' ? 22 : /^[0-9]{1,5}$/.test(portInput) ? Number(portInput) : NaN;
-  const [dismissed, setDismissed] = useState(false);
+  const [page, setPage] = useState<Page>('overview');
+  const [addFrom, setAddFrom] = useState<Page>('overview');
+  const heading = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const previousPage = useRef<Page>('overview');
   const [state, setState] = useState<SshState>();
   const [failure, setFailure] = useState<'sshUnavailable' | `ssh_${Extract<SshState, { phase: 'error' }>['reason']}`>();
   const [pending, setPending] = useState(false);
@@ -68,7 +82,6 @@ function ServersPanel({ t, remote, useRemoteAccess }: Props) {
   async function act(disconnect: boolean) {
     const signal = lifetime.current?.signal;
     if (!allowed || !signal || signal.aborted || operation.current) return;
-    setDismissed(false);
     if (!disconnect && (!Number.isInteger(port) || port < 1 || port > 65535)) { setFailure('ssh_invalidPort'); return; }
     operation.current = true;
     revision.current += 1;
@@ -79,7 +92,10 @@ function ServersPanel({ t, remote, useRemoteAccess }: Props) {
       if (signal.aborted) return;
       if (!result.ok) throw new Error();
       if (result.value.phase === 'error' && !result.value.target) setFailure(`ssh_${result.value.reason}`);
-      else setState(result.value);
+      else {
+        setState(result.value);
+        if (!disconnect && result.value.phase === 'connecting') setPage('detail');
+      }
     } catch {
       if (!signal.aborted) { setState(undefined); setFailure('sshUnavailable'); }
     } finally {
@@ -89,38 +105,119 @@ function ServersPanel({ t, remote, useRemoteAccess }: Props) {
   }
 
   const active = state?.phase === 'connecting' || state?.phase === 'connected' || state?.phase === 'disconnecting';
-  const hostError = !dismissed && state?.phase === 'error' ? `ssh_${state.reason}` as const : undefined;
+  const connection = allowed && state && 'target' in state && state.target && state.port !== undefined
+    ? { ...state, target: state.target, port: state.port } : undefined;
+  const view = !allowed || (page === 'detail' && !connection) ? 'overview' : page;
+  const unavailable = failure === 'sshUnavailable';
+  const status = !allowed ? t('sshDenied') : unavailable ? t('sshUnavailable') : !state ? t('sshChecking')
+    : state.phase === 'idle' ? t('sshNoConnections')
+    : state.phase === 'error' ? t('sshFailedStatus') : t(`ssh_${state.phase}`);
+
+  useEffect(() => {
+    if (previousPage.current === view) return;
+    previousPage.current = view;
+    if (body.current) body.current.scrollTop = 0;
+    heading.current?.focus({ preventScroll: true });
+  }, [view]);
+
+  function navigate(next: Page) {
+    setFailure(previous => previous === 'sshUnavailable' ? previous : undefined);
+    setPage(next);
+  }
+
+  function openAdd(retry = false) {
+    if (view === 'add') return;
+    setAddFrom(view);
+    setTarget(retry ? connection?.target ?? '' : '');
+    setPortInput(retry && connection ? String(connection.port) : '22');
+    navigate('add');
+  }
+
+  const current = (item: Page) => view === item ? 'page' as const : undefined;
+  const statusLine = <p role="status" data-ssh-phase={allowed ? state?.phase : undefined}>{status}</p>;
+  const addDisabled = !allowed || active || pending;
+  const backButton = (next: Page) => <button type="button" className="wb-control" disabled={pending} onClick={() => navigate(next)}>
+    <NavigationIcon name="back" />{t(next === 'overview' ? 'sshBackOverview' : 'back')}
+  </button>;
   return <section className="wb-servers" aria-labelledby="wb-servers-heading" data-workbench-servers>
-    <style>{`
-      .wb-servers { box-sizing: border-box; height: 100%; overflow: auto; padding: clamp(20px, 6vw, 64px); }
-      .wb-servers > div { max-width: 36rem; margin-inline: auto; color: var(--dsw-alias-label-primary, inherit); }
-      .wb-servers h1 { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 600; }
-      .wb-servers p { margin-block: 10px; color: var(--dsw-alias-label-secondary, inherit); font-size: 14px; overflow-wrap: anywhere; }
-      .wb-servers form { margin-block: 20px; display: grid; gap: 8px; }
-      .wb-servers label { font-size: 14px; font-weight: 500; }
-      .wb-servers input { font: inherit; min-width: 0; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-primary, #8884); color: inherit; background: var(--dsw-alias-background-hover, #8882); }
-      .wb-servers input:focus-visible { outline: 2px solid var(--dsw-alias-accent-primary, #4c95f6); }
-      .wb-servers .wb-control { justify-self: start; }
-    `}</style>
-    <div>
-      <h1 id="wb-servers-heading"><RackIcon size={21} />{t('servers')}</h1>
-      <p>{t('sshDescription')}</p>
-      <form onSubmit={event => { event.preventDefault(); if (active || target.trim()) void act(active); }}>
-        <label htmlFor="wb-ssh-target">{t('sshTarget')}</label>
-        <input id="wb-ssh-target" placeholder="user@server.example" autoComplete="off" spellCheck={false} maxLength={255}
-          disabled={!allowed || active || pending} value={active ? state.target : target} onChange={event => { setTarget(event.target.value); setFailure(undefined); setDismissed(true); }} />
-        <label htmlFor="wb-ssh-port">{t('sshPort')}</label>
-        <input id="wb-ssh-port" inputMode="numeric" autoComplete="off" maxLength={5} placeholder="22"
-          disabled={!allowed || active || pending} value={active ? state.port : portInput}
-          onChange={event => { setPortInput(event.target.value); setFailure(undefined); setDismissed(true); }} />
-        <button type="submit" className="wb-control" disabled={!allowed || !state || pending || state.phase === 'disconnecting' || (!active && !target.trim())}>
-          {t(state?.phase === 'connecting' ? 'sshCancel' : active ? 'sshDisconnect' : 'sshConnect')}
+    <style>{serversStyles}</style>
+    <nav className="wb-servers-nav" aria-label={t('servers')}>
+      <h2>{t('servers')}</h2>
+      <button type="button" className="wb-control" aria-current={current('overview')} disabled={pending} onClick={() => navigate('overview')}>
+        <NavigationIcon name="overview" />{t('sshOverview')}
+      </button>
+      <button type="button" className="wb-control" aria-current={current('add')} disabled={addDisabled} onClick={() => openAdd()}>
+        <NavigationIcon name="add" />{t('sshAddServer')}
+      </button>
+      {connection && <>
+        <p>{t('sshConnections')}</p>
+        <button type="button" className="wb-control" aria-current={current('detail')} disabled={pending} onClick={() => navigate('detail')}>
+          <RackIcon size={15} /><span>{connection.target}</span>
         </button>
-      </form>
-      <p role="status" data-ssh-phase={allowed ? state?.phase : undefined}>
-        {!allowed ? t('sshDenied') : hostError ? t(hostError) : state && state.phase !== 'error' ? t(`ssh_${state.phase}`) : t('sshChecking')}
-      </p>
-      {allowed && failure && <p role="alert">{t(failure)}</p>}
+      </>}
+    </nav>
+    <div className="wb-servers-body" ref={body}>
+      <div className="wb-servers-inner">
+        {view === 'add' ? <>
+          <header className="wb-servers-header"><h1 ref={heading} tabIndex={-1} id="wb-servers-heading">{t('sshAddServer')}</h1></header>
+          <form className="wb-servers-card" onSubmit={event => {
+            event.preventDefault();
+            if (!addDisabled && state && target.trim()) void act(false);
+          }}>
+            <h2>{t('sshConnectionDetails')}</h2>
+            <p>{t('sshDescription')}</p>
+            <div className="wb-servers-fields">
+              <label htmlFor="wb-ssh-target">{t('sshTarget')}
+                <input id="wb-ssh-target" placeholder="user@server.example" autoComplete="off" spellCheck={false} maxLength={255}
+                  disabled={addDisabled} value={target} onChange={event => { setTarget(event.target.value); setFailure(previous => previous === 'sshUnavailable' ? previous : undefined); }} />
+              </label>
+              <label htmlFor="wb-ssh-port">{t('sshPort')}
+                <input id="wb-ssh-port" inputMode="numeric" autoComplete="off" maxLength={5} placeholder="22"
+                  disabled={addDisabled} value={portInput} onChange={event => { setPortInput(event.target.value); setFailure(previous => previous === 'sshUnavailable' ? previous : undefined); }} />
+              </label>
+            </div>
+            {(!state || active) && statusLine}
+            {failure && !unavailable && <p role="alert">{t(failure)}</p>}
+            <footer>
+              {backButton(addFrom === 'detail' && !connection ? 'overview' : addFrom)}
+              <button type="submit" className="wb-control" data-emphasis="true" disabled={addDisabled || !state || !target.trim()}>
+                {t('sshConnect')}
+              </button>
+            </footer>
+          </form>
+        </> : view === 'detail' && connection ? <>
+          <header className="wb-servers-header">
+            <div className="wb-servers-identity"><RackIcon size={24} /><div>
+              <h1 ref={heading} tabIndex={-1} id="wb-servers-heading">{connection.target}</h1>
+              <p>{t('sshConnectionDetails')}</p>
+            </div></div>
+            {backButton('overview')}
+          </header>
+          <section className="wb-servers-card" aria-label={t('sshConnectionDetails')}>
+            <h2>{t('sshConnectionStatus')}</h2>
+            {statusLine}
+            {connection.phase === 'error' && <p role="alert">{t(`ssh_${connection.reason}`)}</p>}
+            {failure && <p role="alert">{t(failure)}</p>}
+            <dl><dt>{t('sshConnectionPort')}</dt><dd>{connection.port}</dd></dl>
+            <footer>
+              {active ? <button type="button" className="wb-control" disabled={pending || connection.phase === 'disconnecting'} onClick={() => void act(true)}>
+                {t(connection.phase === 'connecting' ? 'sshCancel' : 'sshDisconnect')}
+              </button> : <button type="button" className="wb-control" disabled={pending} onClick={() => openAdd(true)}>{t('sshRetry')}</button>}
+            </footer>
+          </section>
+        </> : <>
+          <header className="wb-servers-header"><h1 ref={heading} tabIndex={-1} id="wb-servers-heading">{t('servers')}</h1></header>
+          <section className="wb-servers-list" aria-label={t('sshConnections')}>
+            <h2>{t('sshConnections')}</h2>
+            {connection ? <button type="button" className="wb-servers-row" onClick={() => navigate('detail')}>
+              <span className="wb-servers-identity"><RackIcon size={24} /><span><strong>{connection.target}</strong>
+                <small>{t('sshPortValue', { port: connection.port })}</small></span></span>
+              <span className="wb-servers-row-status" data-ssh-phase={connection.phase}>{status}</span>
+              <NavigationIcon name="next" />
+            </button> : statusLine}
+          </section>
+        </>}
+      </div>
     </div>
   </section>;
 }

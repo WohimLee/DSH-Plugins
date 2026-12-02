@@ -5,6 +5,7 @@ const endpoints = [
   ['Plugins', 'Plugins', '[data-plugin-panel]'],
   ['Scheduled', 'Scheduled', '[data-testid="task-manager-page"]'],
   ['Models', 'Model management fixture', '[data-workbench-models-fixture]'],
+  ['Servers', 'Servers', '[data-workbench-servers]'],
 ];
 
 // Headless Chromium checks the real host composition and app-region CSS. Only
@@ -67,6 +68,15 @@ export async function checkWindowDrag(page) {
       await navigate(label, surface);
       await enabled(`macOS ${name}`);
     }
+    const servers = page.locator(endpoints[4][2]);
+    const addServer = servers.getByRole('button', { name: 'Add Server', exact: true });
+    await noDrag(addServer, 'Servers navigation');
+    await addServer.click();
+    const target = servers.locator('#wb-ssh-target');
+    await noDrag(target, 'Servers SSH target field');
+    await target.click();
+    assert.equal(await target.evaluate(node => node === document.activeElement), true);
+    await navigate(endpoints[3][1], endpoints[3][2]);
     const modelButton = page.locator(endpoints[3][2]).getByRole('button', { name: 'Fixture provider' });
     const buttonTop = () => modelButton.evaluate(node => node.getBoundingClientRect().top);
     assert.ok(await buttonTop() >= 48, 'Models control starts below the window band');
