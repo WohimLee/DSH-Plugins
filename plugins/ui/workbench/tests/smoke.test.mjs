@@ -67,6 +67,7 @@ test('Client factory preserves native slot owners; disposal restores native navi
       return { async dispose() {} };
     },
     remote: { $mount: async () => async () => {} },
+    remoteAccess: { whenAccess: () => () => {} },
     effect(fn) { const off = fn(); if (typeof off === 'function') cleanups.push(off); return off; },
     slots: {
       entries: name => core.entries(name),

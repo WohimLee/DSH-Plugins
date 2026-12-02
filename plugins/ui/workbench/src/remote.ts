@@ -3,7 +3,17 @@ import { z } from 'zod';
 import type { SshState } from './ssh.js';
 
 export const service = 'workbenchSessions';
+export const workspaceSnapshotLimit = 100;
+const sessionIds = z.array(z.string().min(1).max(256)).min(1).max(workspaceSnapshotLimit)
+  .refine(ids => new Set(ids).size === ids.length);
+const snapshotRequest = z.strictObject({ version: z.literal(1), sessionIds });
+const snapshotResponse = z.strictObject({ version: z.literal(1), items: z.array(z.strictObject({
+  sessionId: z.string().min(1).max(256), workspaceId: z.string().min(1).max(256),
+})).max(workspaceSnapshotLimit) });
+export type WorkspaceSnapshotRequest = z.infer<typeof snapshotRequest>;
+export type WorkspaceSnapshot = z.infer<typeof snapshotResponse>;
 export interface WorkbenchSessionsRemote {
+  workspaceSnapshot(request: WorkspaceSnapshotRequest, signal?: AbortSignal): Promise<RemoteResult<WorkspaceSnapshot>>;
   sshStatus(signal?: AbortSignal): Promise<RemoteResult<SshState>>;
   sshConnect(target: string, port: number, signal?: AbortSignal): Promise<RemoteResult<SshState>>;
   sshDisconnect(signal?: AbortSignal): Promise<RemoteResult<SshState>>;
@@ -17,6 +27,7 @@ export interface WorkbenchSessionsRemote {
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteNamespaceMap { workbenchSessions: WorkbenchSessionsRemote }
   interface TypertRemoteMap {
+    'workbenchSessions/workspaceSnapshot': WorkbenchSessionsRemote['workspaceSnapshot'];
     'workbenchSessions/sshStatus': WorkbenchSessionsRemote['sshStatus'];
     'workbenchSessions/sshConnect': WorkbenchSessionsRemote['sshConnect'];
     'workbenchSessions/sshDisconnect': WorkbenchSessionsRemote['sshDisconnect'];
@@ -57,5 +68,8 @@ const sshMethod = (name: string, parameters: InvocationDescriptor['parameters'] 
 export const contribution: TypertRemoteContribution = {
   package: 'dsh-workbench',
   descriptors: [method('createStandalone', []), method('prepareUngroupedDirectory', []), method('directory', [session]), method('setDirectory', [session, parameter('path', 4096)]),
+    { ...method('workspaceSnapshot', [{ name: 'request', wire: 'request', source: 'json',
+      codec: { mode: 'strict', typeSymbol: 'WorkspaceSnapshotRequest', create: () => snapshotRequest } }]),
+      result: { mode: 'strict', typeSymbol: 'WorkspaceSnapshot', create: () => snapshotResponse } },
     method('deleteSession', [session]), sshMethod('sshStatus'), sshMethod('sshConnect', [parameter('target', 255), sshPort]), sshMethod('sshDisconnect')],
 };

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTreeStore } from '../lib/client/workspace/store.js';
-import { defaultSection, emptyTree, moveProject, moveSession, placeSession, projectGroups, readTree, sessionGroups }
+import { defaultSection, emptyTree, moveProject, moveSession, placeSession, projectGroups, readTree, sessionGroups, ungrouped }
   from '../lib/client/workspace/tree.js';
 
 test('moving a project preserves nested children across sections and rejects ancestry loops', () => {
@@ -30,6 +30,23 @@ test('cross-project chat placement is unique and unpin leads only the non-pinned
   pinned.delete('two-a');
   tree = placeSession(tree, 'two-a', 'two', ['two-b', 'two-a', 'one-a'], pinned, undefined, true);
   assert.deepEqual(sessionGroups(tree, projects, sessions, pinned).get('two'), ['two-b', 'two-a', 'one-a']);
+});
+
+test('Bridge placement is only a fallback for registered projects', () => {
+  const ids = ['local', 'local-recents', 'native', 'bridge', 'missing', 'unmapped'];
+  const sessions = ids.map(id => ({ id, updatedAt: 1 }));
+  const projects = [{ id: 'native-project', sessionIds: ['local', 'local-recents', 'native'] },
+    { id: 'local-project', sessionIds: [] }, { id: 'bridge-project', sessionIds: [] }];
+  const tree = { ...emptyTree(), sessionProjects: { local: 'local-project', 'local-recents': ungrouped } };
+  const placements = new Map(ids.slice(0, 4).map(id => [id, 'bridge-project']));
+  placements.set('missing', 'deleted-project');
+  const groups = sessionGroups(tree, projects, sessions, new Set(), placements);
+  assert.deepEqual(groups.get('local-project'), ['local']);
+  assert.deepEqual(groups.get('native-project'), ['native']);
+  assert.deepEqual(groups.get('bridge-project'), ['bridge']);
+  assert.deepEqual(groups.get(ungrouped), ['local-recents', 'missing', 'unmapped']);
+  assert.deepEqual(sessionGroups(tree, projects, sessions, new Set()).get(ungrouped),
+    ['local-recents', 'bridge', 'missing', 'unmapped']);
 });
 
 test('live user activity advances only the affected chat within its pin group and survives reopening the store', () => {

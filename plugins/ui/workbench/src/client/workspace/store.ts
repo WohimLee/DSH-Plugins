@@ -17,7 +17,7 @@ function load(): TreeState {
   catch { return emptyTree(); }
 }
 
-export function createTreeStore(ctx: Context): TreeStore {
+export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<ReadonlyMap<string, string>>): TreeStore {
   let state = load();
   let disposed = false;
   const listeners = new Set<() => void>();
@@ -58,7 +58,7 @@ export function createTreeStore(ctx: Context): TreeStore {
       const projects = workspace.items.filter(item => item.workspaceId !== current.ungroupedWorkspaceId)
         .map(item => ({ id: item.workspaceId, sessionIds: item.sessionIds }));
       for (const id of changed) {
-        for (const [project, ids] of sessionGroups(current, projects, rows, pins)) {
+        for (const [project, ids] of sessionGroups(current, projects, rows, pins, bridgePlacements?.getSnapshot())) {
           if (!ids.includes(id)) continue;
           if (ids.find(item => pins.has(item) === pins.has(id)) !== id) {
             current = placeSession(current, id, project, ids, pins, undefined, true);

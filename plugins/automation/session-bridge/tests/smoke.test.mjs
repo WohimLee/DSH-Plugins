@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { realpath } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { SessionBridge } from '../lib/bridge.js';
 import { apply, registerTools } from '../lib/index.js';
 
-const toolNames = ['session_bridge_create', 'session_list', 'session_read', 'session_send', 'session_watch'];
+const toolNames = ['session_bridge_create', 'session_bridge_list_workspaces', 'session_list', 'session_read', 'session_send', 'session_watch'];
 
 function scope() {
   const tools = new Map();
@@ -36,6 +37,8 @@ function environment() {
   const projections = new Set();
   const root = scope();
   const calls = [];
+  const services = new Map();
+  const placements = new Map();
   const deliveriesOf = session => {
     const deliveries = Object.create(null);
     for (const event of sessionEvents.get(session) ?? []) {
@@ -47,9 +50,26 @@ function environment() {
     }
     return deliveries;
   };
+  const workspace = { id: 'workspace-1', title: 'Example Workspace', path: fileURLToPath(new URL('..', import.meta.url)), async attachSession(id) { calls.push(['attach', id]); } };
   const ctx = Object.assign(root, {
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
-    workspaceRegistry: { archivedSessionIds: [], get: () => ({ path: process.cwd() }) },
+    workspaceRegistry: { archivedSessionIds: [], get: () => workspace, list: () => [workspace] },
+    storageDomain: { async open() {
+      return {
+        table(name) {
+          assert.equal(name, 'sessions');
+          return { get: id => placements.get(id), async put(id, row) { placements.set(id, row); } };
+        },
+        async close() {},
+      };
+    } },
+    get(name) { return services.get(name) ?? (name === 'tools' ? this.tools : undefined); },
+    provide(name, service) {
+      assert.equal(services.has(name), false, `duplicate service: ${name}`);
+      services.set(name, service);
+      return () => { services.delete(name); };
+    },
+    emit(name) { emit(name); },
     sessionProjections: {
       async register(definition) {
         projections.add(definition);
@@ -108,11 +128,60 @@ test('create names a session through the controller without an approval service'
   assert.deepEqual(f.calls, [['create', { cwd }], ['rename', { sessionId: 'new-session', title: 'Scoped chat' }]]);
 });
 
+test('create with cwd at the workspace root creates by directory, attaches natively, then names', async () => {
+  const f = environment();
+  const cwd = await realpath(f.ctx.workspaceRegistry.get('workspace-1').path);
+  registerTools(f.ctx, new SessionBridge(f.ctx, new AbortController().signal, f.deliveriesOf));
+  const result = await f.ctx.registered.get('session_bridge_create').execute({ cwd, workspaceId: 'workspace-1', title: 'Scoped chat' }, execution(f.caller));
+  assert.deepEqual(result, { sessionId: 'new-session', named: true, title: 'Scoped chat', workspaceAttached: true, sidebarPlacementStored: null, notice: null });
+  assert.deepEqual(f.calls, [['create', { cwd }], ['attach', 'new-session'], ['rename', { sessionId: 'new-session', title: 'Scoped chat' }]]);
+});
+
+test('create with cwd at the workspace root preserves the created ID when native attachment fails', async () => {
+  const f = environment();
+  const workspace = f.ctx.workspaceRegistry.get('workspace-1');
+  const cwd = await realpath(workspace.path);
+  workspace.attachSession = async id => {
+    f.calls.push(['attach', id]);
+    throw new Error('synthetic attach failure');
+  };
+  registerTools(f.ctx, new SessionBridge(f.ctx, new AbortController().signal, f.deliveriesOf));
+  const result = await f.ctx.registered.get('session_bridge_create').execute({ cwd, workspaceId: 'workspace-1', title: 'Scoped chat' }, execution(f.caller));
+  const { notice, ...created } = result;
+  assert.deepEqual(created, { sessionId: 'new-session', named: false, title: null, workspaceAttached: false, sidebarPlacementStored: null });
+  assert.match(notice, /verify project membership before handoff/i);
+  assert.deepEqual(f.calls, [['create', { cwd }], ['attach', 'new-session']]);
+});
+
+test('cross-directory create preserves its ID when sidebar placement cannot be stored', async () => {
+  const f = environment();
+  const cwd = await realpath(new URL('.', import.meta.url));
+  const workspace = f.ctx.workspaceRegistry.get('workspace-1');
+  assert.notEqual(cwd, await realpath(workspace.path));
+  const storePlacement = async (sessionId, workspaceId) => {
+    f.calls.push(['store-placement', sessionId, workspaceId]);
+    throw new Error('synthetic storage failure');
+  };
+  registerTools(f.ctx, new SessionBridge(f.ctx, new AbortController().signal, f.deliveriesOf, storePlacement));
+  const result = await f.ctx.registered.get('session_bridge_create').execute({ cwd, workspaceId: workspace.id, title: 'Scoped chat' }, execution(f.caller));
+  assert.equal(result.sessionId, 'new-session');
+  assert.equal(result.workspaceAttached, false);
+  assert.equal(result.sidebarPlacementStored, false);
+  assert.ok(result.notice);
+  assert.deepEqual(f.calls.filter(([name]) => name !== 'rename'), [
+    ['create', { cwd }], ['store-placement', 'new-session', workspace.id],
+  ]);
+});
+
 test('create refuses a workspace moved during directory validation', async () => {
   const f = environment();
   registerTools(f.ctx, new SessionBridge(f.ctx, new AbortController().signal, f.deliveriesOf));
+  const workspace = f.ctx.workspaceRegistry.get('workspace-1');
   let lookups = 0;
-  f.ctx.workspaceRegistry.get = () => ({ path: ++lookups === 1 ? process.cwd() : '/' });
+  f.ctx.workspaceRegistry.get = () => {
+    if (++lookups > 1) workspace.path = '/';
+    return workspace;
+  };
   await assert.rejects(f.ctx.registered.get('session_bridge_create').execute({ workspaceId: 'workspace-1', title: 'Scoped chat' }, execution(f.caller)), /Workspace changed/);
   assert.deepEqual(f.calls, []);
 });
@@ -145,6 +214,7 @@ test('registerTools uses real defineTool schema validation and serializable JSON
   assert.deepEqual([...f.ctx.registered.keys()].sort(), toolNames);
   const valid = {
     session_bridge_create: { workspaceId: 'example-workspace', title: 'Example session' },
+    session_bridge_list_workspaces: { query: 'example workspace' },
     session_list: {},
     session_read: { sessionId: 'target' },
     session_send: { sessionId: 'target', message: 'synthetic message', requestId: 'smoke-1' },
@@ -165,6 +235,9 @@ test('registerTools uses real defineTool schema validation and serializable JSON
   assert.equal(f.ctx.registered.get('session_read').isConcurrencySafe({ sessionId: 'target' }), true);
   assert.equal(f.ctx.registered.get('session_watch').isConcurrencySafe(valid.session_watch), true);
   for (const [name, args] of [
+    ['session_bridge_create', { cwd: 42, workspaceId: 'workspace-1', title: 'Invalid cwd' }],
+    ['session_bridge_create', { cwd: '/tmp', workspaceId: 42, title: 'Invalid workspace ID' }],
+    ['session_bridge_create', { cwd: '/tmp', workspaceId: 'workspace-1' }],
     ['session_list', { limit: '1' }],
     ['session_list', { offset: 0.5 }],
     ['session_read', {}],

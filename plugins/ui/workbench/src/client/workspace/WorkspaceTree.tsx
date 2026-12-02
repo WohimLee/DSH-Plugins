@@ -39,7 +39,8 @@ type Actions = {
   drafts: Drafts;
   setNotice: ReturnType<typeof createSidebarNotice>['show'];
   setPinned: (session: SessionId, pin: boolean) => Promise<void>;
-  hooks: { tree: HostObservable<TreeState>; draft: Drafts; activity: HostObservable<boolean>; scheduledTasks: HostObservable<ScheduledTasks> };
+  hooks: { tree: HostObservable<TreeState>; draft: Drafts; activity: HostObservable<boolean>;
+    scheduledTasks: HostObservable<ScheduledTasks>; bridgePlacements: HostObservable<ReadonlyMap<string, string>> };
 };
 export type WorkspaceTreeProps = PropsRuntime<'sidebar.workspaces'> & PropsRenderFactories & PropsLocale<'workbench'> & InjectFace<Actions>;
 
@@ -108,7 +109,7 @@ function SessionItem({ session, status, selected, depth, pinned, busy, unread, r
 }
 
 export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree, useSessions, useWorkspaces,
-  usePanelInfo, useActivity, useSessionStatus, useScheduledTasks, useRemoteAccess, openSession, commands, drafts, useDraft, setPinned, setNotice, useSessionAccess, updateTree, t }: WorkspaceTreeProps) {
+  usePanelInfo, useActivity, useSessionStatus, useScheduledTasks, useBridgePlacements, useRemoteAccess, openSession, commands, drafts, useDraft, setPinned, setNotice, useSessionAccess, updateTree, t }: WorkspaceTreeProps) {
   const tree = useTree(state => state);
   const activityOpen = useActivity(value => value);
   const tasks = useScheduledTasks(value => value);
@@ -169,9 +170,10 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
   const grouped = useMemo(() => projectGroups(tree, projectIds), [tree, projectIds]);
   const workspaceSessions = useMemo(() => sessions.ids.map(id => sessions.byId[id])
     .filter(session => session.origin !== 'subagent'), [sessions]);
+  const bridgePlacements = useBridgePlacements(value => value);
   const chatGroups = useMemo(() => sessionGroups(tree, [...projects.values()].map(item => ({
     id: item.workspaceId, sessionIds: item.sessionIds,
-  })), workspaceSessions, pins), [tree, projects, workspaceSessions, pins]);
+  })), workspaceSessions, pins, bridgePlacements), [tree, projects, workspaceSessions, pins, bridgePlacements]);
   const latestGroups = useRef(chatGroups);
   const latestArchived = useRef(archived);
   latestGroups.current = chatGroups;

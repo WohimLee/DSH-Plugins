@@ -24,14 +24,14 @@
 
 | 插件 | 版本 | 用途 | DSH | Web / Desktop / Headless |
 | --- | --- | --- | --- | --- |
-| [dsh-session-bridge](../plugins/automation/session-bridge/README.md) | 0.2.2 | 跨独立会话创建、查找、读取、消息投递与进度跟进。 | 0.2.2-rc.5 | verified / unverified / unverified |
+| [dsh-session-bridge](../plugins/automation/session-bridge/README.md) | 0.3.0 | 跨独立会话创建、查找、读取、消息投递与进度跟进。 | 0.2.2-rc.5 | verified / unverified / unverified |
 
 ## 界面与交互（ui）
 
 | 插件 | 版本 | 用途 | DSH | Web / Desktop / Headless |
 | --- | --- | --- | --- | --- |
 | [dsh-model-picker](../plugins/ui/model-picker/README.md) | 0.2.8 | 为 DSH 提供厂商模型选择、连接管理与账号用量。 | 0.2.2-rc.5 | verified / verified / unsupported |
-| [dsh-workbench](../plugins/ui/workbench/README.md) | 0.5.59 | 为 DSH 提供常驻功能栏与 Codex 风格工作台布局，复用原生会话和扩展入口。 | 0.2.2-rc.5 | verified / verified / unsupported |
+| [dsh-workbench](../plugins/ui/workbench/README.md) | 0.5.60 | 为 DSH 提供常驻功能栏与 Codex 风格工作台布局，复用原生会话和扩展入口。 | 0.2.2-rc.5 | verified / verified / unsupported |
 
 ## 图像、语音与文档（media）
 

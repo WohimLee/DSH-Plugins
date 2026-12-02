@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client';
 import type {} from '@deepseek-ai/dsh-client-locale/client';
 import { registerServersPanel } from './navigation/ServersPanel.js';
 import { ActivityBar } from './navigation/ActivityBar.js';
+import { bridgeWorkspaces } from './workspace/bridge-workspaces.js';
 import { scheduledSource } from './navigation/scheduled-source.js';
 import { scheduleAction } from './navigation/scheduled-actions.js';
 import { SourcePicker } from './integration/SourcePicker.js';
@@ -52,7 +53,8 @@ function assemble(ctx: Context): void {
   const sources = sessionSources(ctx);
   ctx.effect(() => ctx.locale.register('workbench', messages));
   ctx.effect(() => installAppearance());
-  const tree = createTreeStore(ctx);
+  const bridgePlacements = bridgeWorkspaces(ctx);
+  const tree = createTreeStore(ctx, bridgePlacements);
   const activity = createViewToggle();
   const scheduledTasks = scheduledSource(ctx);
   const notice = createSidebarNotice(ctx);
@@ -102,7 +104,7 @@ function assemble(ctx: Context): void {
         else await ctx.workspaces.unpinSession(id);
         tree.promote(id);
       },
-      hooks: { tree, sources, activity, draft: drafts, scheduledTasks },
+      hooks: { tree, sources, activity, draft: drafts, scheduledTasks, bridgePlacements },
     }),
   }, ({ useSources, ...props }) => {
     const state = useSources(current => current);

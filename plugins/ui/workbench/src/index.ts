@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-typert-registry';
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths';
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { contribution, service } from './remote.js';
+import type { WorkspaceSnapshot, WorkspaceSnapshotRequest } from './remote.js';
 import { deleteSession, finishSessionDeletions } from './delete-session.js';
 
 import { SshConnection } from './ssh.js';
@@ -30,6 +31,16 @@ export class WorkbenchSessions extends TypertRemoteService {
     if (this.ctx.invocation?.peer.principal.kind !== 'owner') {
       throw new RemoteError('workbench/denied', 'Host owner required', undefined);
     }
+  }
+
+  @Remote
+  workspaceSnapshot(request: WorkspaceSnapshotRequest, signal: AbortSignal): WorkspaceSnapshot {
+    this.owner();
+    signal.throwIfAborted();
+    const provider = this.ctx.get('sessionBridgeWorkspace') as {
+      lookup(ids: readonly string[]): WorkspaceSnapshot['items'];
+    } | undefined;
+    return { version: 1, items: provider?.lookup(request.sessionIds) ?? [] };
   }
 
   @Remote

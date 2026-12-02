@@ -43,6 +43,9 @@ const evidence = { artifact, sha256: createHash('sha256').update(await readFile(
 const sourceId = 'bridge-ui-source';
 const targetId = 'bridge-ui-target';
 const sourceTitle = 'Relay source / 统筹会话';
+const placementProjectTitle = 'Bridge placement project';
+const placedTitle = 'Bridge named empty project session';
+const recentTitle = 'Bridge named empty cwd-only session';
 const normalBody = 'NATIVE_USER_SENTINEL 普通用户消息';
 const shortBody = 'SHORT_RELAY_SENTINEL';
 const longBody = [
@@ -106,6 +109,12 @@ async function createProbe(version) {
   const probe = join(temp, 'probe');
   await mkdir(join(probe, 'lib'), { recursive: true });
   const workspace = join(temp, 'workspace'); await mkdir(workspace);
+  let placementRoot;
+  if (workbenchArtifact) {
+    const directory = join(temp, placementProjectTitle);
+    await mkdir(directory);
+    placementRoot = await realpath(directory);
+  }
   const name = 'dsh-session-bridge-ui-probe';
   await writeFile(join(probe, 'package.json'), JSON.stringify({ name, version: '0.0.0', private: true,
     type: 'module', engines: { dsh: version }, main: './lib/index.js',
@@ -113,15 +122,17 @@ async function createProbe(version) {
     dsh: { bundle: { patch: './cordis.patch.yml' } } }, null, 2));
   await writeFile(join(probe, 'cordis.patch.yml'), stringify([
     { id: 'workspace-controller', config: { documentsDirectory: join(temp, 'documents') } },
-    { insert: [{ id: `${name}:main`, name, config: { workspace, activity: join(temp, 'activity'), manifest: join(temp, 'fixture.json') } }] },
+    { insert: [{ id: `${name}:main`, name, config: { workspace, placementRoot, activity: join(temp, 'activity'), manifest: join(temp, 'fixture.json') } }] },
   ]));
   await writeFile(join(probe, 'lib/index.js'), `
 import { randomUUID } from 'node:crypto';
 import { readFileSync, watchFile, unwatchFile } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
-export const inject = ['workspaceController', 'sessionController', 'agents', 'sessions', 'pluginManager'];
+import { realpath, rename, writeFile } from 'node:fs/promises';
+export const inject = ['workspaceController', 'workspaceRegistry', 'sessionController', 'agents', 'sessions', 'pluginManager'];
 export async function apply(ctx, config) {
   const { workspace } = await ctx.workspaceController.create({ path: config.workspace });
+  const placementProject = config.placementRoot && (ctx.workspaceRegistry.list().find(item => item.path === config.placementRoot)
+    ?? await ctx.workspaceRegistry.create(config.placementRoot, ${JSON.stringify(placementProjectTitle)}));
   for (const [sessionId, title] of ${JSON.stringify([[sourceId, sourceTitle], [targetId, 'Relay target / 实施会话']])}) {
     if (!ctx.agents.get(sessionId)) await ctx.sessionController.create({ workspaceId: workspace.workspaceId, sessionId });
     await ctx.sessionController.rename({ sessionId, title });
@@ -171,6 +182,32 @@ export async function apply(ctx, config) {
     if (command.action === 'disable-bridge' || command.action === 'enable-bridge') {
       const result = await ctx.pluginManager.setBundleEnabled('dsh-session-bridge', command.action === 'enable-bridge');
       await writeFile(config.activity + '.result', JSON.stringify(result));
+    } else if (command.action === 'create-placement') {
+      const resultPath = config.activity + '.placement';
+      let receipt;
+      try {
+        const caller = ctx.agents.get(${JSON.stringify(sourceId)});
+        // Invoke the installed tool through the ordinary Agent's native executor;
+        // neither the probe nor the browser writes session placement state.
+        const create = async (title, location, suffix) => {
+          const batch = await caller.ctx.tools.execute({ agent: caller, signal: AbortSignal.timeout(8000), calls: [{
+            type: 'tool-call', id: command.eventId + suffix, name: 'session_bridge_create',
+            arguments: JSON.stringify({ title, cwd: config.workspace, ...location }),
+          }] });
+          const result = batch.results[0]?.result;
+          if (batch.results.length !== 1 || result?.isError !== false) throw new Error(JSON.stringify(batch.results));
+          const agent = ctx.agents.get(result.value.sessionId);
+          return { ...result.value, cwd: await realpath(agent.session.header.cwd), status: agent.status,
+            nativeMember: ctx.workspaceRegistry.get(placementProject.id).sessionIds.includes(agent.id),
+            conversationEvents: agent.session.snapshotEvents().filter(event =>
+              event.type === 'turn/start' || event.type.endsWith('/message') || event.type.startsWith('tool/')).map(event => event.type) };
+        };
+        receipt = { workspaceId: placementProject.id, projectRoot: await realpath(placementProject.path),
+          placed: await create(${JSON.stringify(placedTitle)}, { workspaceId: placementProject.id }, '-project'),
+          recent: await create(${JSON.stringify(recentTitle)}, {}, '-recent') };
+      } catch (error) { receipt = { error: String(error) }; }
+      await writeFile(resultPath + '.tmp', JSON.stringify({ eventId: command.eventId, ...receipt }));
+      await rename(resultPath + '.tmp', resultPath);
     } else if (command.action === 'archive-source') {
       await ctx.workspaceController.archiveSession({ sessionId: ${JSON.stringify(sourceId)} });
     } else if (command.action === 'missing') {
@@ -301,6 +338,71 @@ async function checkMatrix(mode) {
   await sizeOverride.evaluate(element => element.remove());
   evidence.checks.push(`${mode}: durable legacy-prefix and plain relay, exclusive rendering, native schedule/user, matrix, full copy, source navigation, reload, host 15px typography`);
 }
+async function checkSidebarPlacement() {
+  // Match Workbench's existing regression for a profile with flat Recents.
+  // This seeds only the display preference, not sessions or project membership.
+  await page.evaluate(() => {
+    const key = 'dsh-workbench:workspace-tree:v1';
+    const state = JSON.parse(localStorage.getItem(key) ?? '{}');
+    localStorage.setItem(key, JSON.stringify({ ...state, ungroupedInRecents: true }));
+  });
+  await page.reload();
+  const tree = page.locator('[data-workbench-tree]');
+  const recents = tree.locator('[data-row-key="section:projects"]').getByRole('button', { name: 'Recents', exact: true });
+  const project = tree.locator('[data-wb-kind="project"]').filter({ has: page.getByRole('button', { name: placementProjectTitle, exact: true }) });
+  const projectLabel = project.getByRole('button', { name: placementProjectTitle, exact: true });
+  const projectChildren = project.locator('xpath=following-sibling::*[1][@data-wb-project-children]');
+  const recentChildren = tree.locator('[data-wb-project-children="workbench:ungrouped"][data-wb-flat-recents]');
+  async function expand(label) {
+    await label.waitFor();
+    if (await label.getAttribute('aria-expanded') === 'false') await label.click();
+  }
+  await expand(recents); await expand(projectLabel); await projectChildren.waitFor({ state: 'attached' });
+  // The sidebar is already mounted and both branches expanded before host create.
+  assert.equal(await tree.getByText(placedTitle, { exact: true }).count(), 0);
+  assert.equal(await tree.getByText(recentTitle, { exact: true }).count(), 0);
+  const activity = join(temp, 'activity');
+  const eventId = randomUUID();
+  await writeFile(activity, JSON.stringify({ eventId, action: 'create-placement' }));
+  let receipt;
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline && receipt?.eventId !== eventId) {
+    try { receipt = JSON.parse(await readFile(`${activity}.placement`, 'utf8')); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (receipt?.eventId !== eventId) await new Promise(accept => setTimeout(accept, 100));
+  }
+  assert.equal(receipt?.eventId, eventId, 'timed out waiting for production create tool receipts');
+  evidence.sidebarPlacement = receipt;
+  assert.equal(receipt.error, undefined, receipt.error);
+  const cwd = await realpath(join(temp, 'workspace'));
+  assert.notEqual(cwd, receipt.projectRoot, 'fixture must exercise mismatched cwd and project path');
+  for (const [entry, title] of [[receipt.placed, placedTitle], [receipt.recent, recentTitle]]) {
+    assert.equal(entry.title, title);
+    assert.equal(entry.named, true);
+    assert.equal(entry.cwd, cwd);
+    assert.equal(entry.status, 'idle');
+    assert.equal(entry.nativeMember, false, 'no fake native attachment');
+    assert.deepEqual(entry.conversationEvents, [], 'named session starts empty (no messages, turns, or tool activity)');
+  }
+  assert.equal(receipt.placed.workspaceAttached, false);
+  assert.equal(receipt.placed.sidebarPlacementStored, true);
+  assert.equal(receipt.recent.workspaceAttached, null);
+  assert.equal(receipt.recent.sidebarPlacementStored, undefined);
+  assert.notEqual(receipt.placed.sessionId, receipt.recent.sessionId);
+  async function assertRows(phase) {
+    for (const [group, entry] of [[projectChildren, receipt.placed], [recentChildren, receipt.recent]]) {
+      const key = `[data-row-key="session:${entry.sessionId}"]`;
+      await group.locator(`:scope > ${key}`).getByText(entry.title, { exact: true }).waitFor();
+      assert.equal(await tree.locator(key).count(), 1, `${phase}: no duplicate or misplaced row for ${entry.title}`);
+    }
+    evidence.checks.push(`with-workbench/${phase}: named empty cross-cwd session exclusively in target project; cwd-only exclusively in Recents`);
+    await screenshot(`bridge-sidebar-placement-${phase}`);
+  }
+  await assertRows('live');
+  await page.reload();
+  await assertRows('reload');
+}
+
 try {
   evidence.runtimeVersion = (await command(['--version'])).trim();
   const probeArtifact = await createProbe(evidence.runtimeVersion);
@@ -320,6 +422,7 @@ try {
     await command(['plugin', '--profile', 'web', 'add', workbenchArtifact]);
     await boot();
     await page.locator('html[data-dsh-workbench]').waitFor();
+    await checkSidebarPlacement();
     await checkMatrix('with-workbench');
   }
   await writeFile(join(temp, 'activity'), JSON.stringify({ eventId: randomUUID() }));

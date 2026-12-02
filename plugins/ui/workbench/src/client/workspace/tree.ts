@@ -123,7 +123,7 @@ export function moveProject(state: TreeState, id: string, parent: string, ids: r
 }
 
 export function sessionGroups(state: TreeState, projects: readonly ProjectInfo[], sessions: readonly SessionInfo[],
-  pins: ReadonlySet<string>): Map<string, string[]> {
+  pins: ReadonlySet<string>, bridge?: ReadonlyMap<string, string>): Map<string, string[]> {
   const projectsById = new Set(projects.map(project => project.id));
   const native = new Map<string, string>();
   for (const project of projects) for (const id of project.sessionIds) {
@@ -132,7 +132,9 @@ export function sessionGroups(state: TreeState, projects: readonly ProjectInfo[]
   const groups = new Map<string, string[]>();
   for (const { id } of [...sessions].sort((left, right) => right.updatedAt - left.updatedAt)) {
     const assigned = state.sessionProjects[id];
-    const parent = assigned === ungrouped || projectsById.has(assigned) ? assigned : native.get(id) ?? ungrouped;
+    const suggested = bridge?.get(id);
+    const parent = assigned === ungrouped || projectsById.has(assigned) ? assigned
+      : native.get(id) ?? (suggested && projectsById.has(suggested) ? suggested : ungrouped);
     const group = groups.get(parent) ?? [];
     group.push(id);
     groups.set(parent, group);

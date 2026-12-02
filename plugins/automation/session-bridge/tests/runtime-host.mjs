@@ -22,7 +22,7 @@ const pluginURL = pathToFileURL(`${await realpath(process.env.DSH_BRIDGE_TEST_IN
 // SAME peers from the chosen CLI, including bridge.js's runtime dsh-llm import.
 // zod is the plugin's ordinary runtime dependency, NOT a host service peer;
 // let Node resolve its installed dependency rather than assuming CLI-root visibility.
-const peers = new Set(['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-session-projection']);
+const peers = new Set(['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-session-projection', '@deepseek-ai/dsh-storage-domain']);
 registerHooks({ resolve(specifier, context, nextResolve) {
   if (context.parentURL?.startsWith(pluginURL.href) && peers.has(specifier)) {
     return nextResolve(pathToFileURL(host.resolve(specifier)).href, context);
@@ -69,7 +69,7 @@ const persistedRelayTarget = 'bridge-host-persisted-relay';
 const persistedRelay = { sessionId: persistedRelayTarget, message: 'persisted relay sentinel', requestId: 'persisted-relay' };
 const selectedModel = 'non-default-synthetic-model';
 const selectedEffort = 'synthetic-high';
-const names = ['session_list', 'session_read', 'session_send', 'session_watch', 'session_bridge_create'];
+const names = ['session_list', 'session_read', 'session_send', 'session_watch', 'session_bridge_create', 'session_bridge_list_workspaces'];
 const provider = 'bridge-synthetic', model = 'no-inference';
 let callCounter = 0;
 let plugin;
@@ -220,6 +220,11 @@ try {
     const { agent: seedCaller } = await create('bridge-host-caller', rootA);
     const { agent: retryTarget } = await create(persistedRelayTarget, rootB);
     plugin = ctx.plugin(Plugin); await plugin;
+    const coldProject = await ctx.workspaceRegistry.create(rootA, 'Cold placement project');
+    const placed = await invoke(seedCaller, 'session_bridge_create', { cwd: rootB, workspaceId: coldProject.id, title: 'Cold placement session' });
+    assert.equal(placed.sidebarPlacementStored, true);
+    assert.equal(placed.workspaceAttached, false);
+    await writeFile(join(home, 'persisted-placement-evidence.json'), JSON.stringify({ sessionId: placed.sessionId, workspaceId: coldProject.id }));
     const receipt = await invoke(seedCaller, 'session_send', persistedRelay);
     await retryTarget.whenIdle();
     assert.equal(relays(retryTarget).length, 1);
@@ -238,6 +243,11 @@ try {
     assertScoped(caller, false);
     plugin = ctx.plugin(Plugin); await plugin;
     assertScoped(caller);
+    const placement = JSON.parse(await readFile(join(home, 'persisted-placement-evidence.json'), 'utf8'));
+    assert.equal(ctx.agents.get(placement.sessionId), undefined, 'placement lookup must not require waking the session');
+    assert.ok(ctx.workspaceRegistry.get(placement.workspaceId));
+    assert.deepEqual(ctx.sessionBridgeWorkspace.lookup([placement.sessionId]), [placement]);
+    check('cross-directory sidebar placement survives a fresh Host process without waking its session', placement);
     for (const name of [...names, 'session_create']) assert.equal(ctx.tools.get(name), undefined, `${name} leaked into the root tool layer`);
     // Created AFTER mount: tests the real agent/created event path.
     const targetHandle = await create('bridge-host-target', rootB);
@@ -297,6 +307,10 @@ try {
     assert.equal(ctx.approval.effectivePolicy(caller.session), 'ask');
     const beforePermissions = structuredClone(permissionRecords(caller));
     const workspace = await ctx.workspaceRegistry.create(rootB, 'Bridge host workspace');
+    const discovery = await invoke(caller, 'session_bridge_list_workspaces', { query: 'BRIDGE HOST WORKSPACE', limit: 1 });
+    assert.deepEqual(discovery.items, [{ workspaceId: workspace.id, title: workspace.title, path: workspace.path }]);
+    assert.equal(discovery.total, 1);
+    assert.equal(discovery.nextOffset, null);
     async function attemptCreate(args) {
       const callId = `bridge-create-${++callCounter}`;
       const approvals = [];
@@ -341,20 +355,46 @@ try {
       offCreateGuard();
     }
 
-    for (const location of [{ cwd: rootB }, { workspaceId: workspace.id }]) {
-      const title = location.cwd ? 'Bridge session by directory' : 'Bridge session by workspace';
+    for (const [args, error] of [
+      [{ title: 'Missing location' }, /Specify cwd, workspaceId, or both/i],
+      [{ cwd: rootA, workspaceId: 'nonexistent-workspace', title: 'Unknown project' }, /Workspace not found/i],
+      [{ cwd: 'relative', workspaceId: workspace.id, title: 'Invalid directory' }, /absolute Host directory/i],
+    ]) {
+      const invalid = await attemptCreate(args);
+      assert.equal(invalid.result.isError, true, JSON.stringify(invalid.result));
+      assert.match(text(invalid.result), error);
+      assert.deepEqual(invalid.newAgents, []);
+    }
+
+    const workspaceRoot = await realpath(rootB);
+    const independentCwd = await realpath(rootA);
+    assert.notEqual(independentCwd, workspaceRoot);
+    for (const { location, title, expectedCwd, nativeMember = false, bridgeAssociation = null } of [
+      { location: { cwd: rootB }, title: 'Bridge session by directory', expectedCwd: workspaceRoot },
+      { location: { workspaceId: workspace.id }, title: 'Bridge session by workspace', expectedCwd: workspaceRoot, nativeMember: true },
+      { location: { cwd: workspaceRoot, workspaceId: workspace.id }, title: 'Bridge session at project root', expectedCwd: workspaceRoot, nativeMember: true },
+      { location: { cwd: independentCwd, workspaceId: workspace.id }, title: 'Bridge session with independent cwd',
+        expectedCwd: independentCwd, bridgeAssociation: { workspaceId: workspace.id } },
+    ]) {
       const admitted = await attemptCreate({ ...location, title });
       assert.notEqual(admitted.result.isError, true, text(admitted.result));
-      const { sessionId, named, title: returnedTitle } = JSON.parse(text(admitted.result));
+      const { sessionId, named, title: returnedTitle, workspaceAttached, sidebarPlacementStored } = JSON.parse(text(admitted.result));
       assert.deepEqual(admitted.newAgents, [sessionId]);
       assert.equal(named, true);
       assert.equal(returnedTitle, title);
       const opened = ctx.agents.get(sessionId); assert.ok(opened);
       assertScoped(opened);
-      assert.equal(await realpath(opened.session.header.cwd), await realpath(rootB));
+      assert.equal(await realpath(opened.session.header.cwd), expectedCwd);
       assert.equal(opened.session.header.parentSession, undefined);
       assert.equal(ctx.sessionTitle.get(opened.session)?.title, title);
-      if (location.workspaceId) assert.ok(workspace.sessionIds.includes(sessionId));
+      const registeredWorkspace = ctx.workspaceRegistry.get(workspace.id);
+      assert.ok(registeredWorkspace);
+      assert.equal(await realpath(registeredWorkspace.path), workspaceRoot);
+      assert.equal(registeredWorkspace.sessionIds.includes(sessionId), nativeMember);
+      assert.equal(workspaceAttached, location.workspaceId ? nativeMember : null);
+      assert.equal(sidebarPlacementStored, bridgeAssociation ? true : location.workspaceId ? null : undefined);
+      assert.deepEqual(await ctx.get('sessionBridgeWorkspace').lookup([sessionId]),
+        bridgeAssociation ? [{ sessionId, ...bridgeAssociation }] : []);
       assert.equal(opened.status, 'idle');
       assert.equal(turns(opened).length, 0);
       assert.equal(opened.session.snapshotEvents().some(event => event.type === 'user/message'), false);
@@ -370,7 +410,8 @@ try {
       assert.ok(firstRequest?.messages.some(message => text(message).includes('first relay after create')));
       assert.equal(extraRequests.length, 0);
       check('session_bridge_create in a real source turn creates a named idle root with zero approvals, then session_send wakes it',
-        { callId: admitted.callId, sessionId, location, cwd: opened.session.header.cwd, title, approvalRequests: 0, messageId: send.messageId });
+        { callId: admitted.callId, sessionId, location, cwd: opened.session.header.cwd, workspaceRoot, workspaceAttached, sidebarPlacementStored,
+          title, approvalRequests: 0, messageId: send.messageId });
     }
 
     const idle = await invoke(caller, 'session_send', { sessionId: target.id, message: 'idle relay sentinel', requestId: 'idle-one' });
