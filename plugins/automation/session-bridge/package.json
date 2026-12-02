@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-bridge",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "跨独立会话创建、查找、读取、消息投递与进度跟进。",
   "type": "module",

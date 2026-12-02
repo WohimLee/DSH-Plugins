@@ -83,7 +83,7 @@ export class SessionBridge {
     const approval = this.ctx.get('approval');
     if (!approval) throw new Error('Session creation requires the Host approval service.');
     const detail = `${JSON.stringify(title)} — ${JSON.stringify(canonical)}`;
-    const outcome = await approval.request({ agent: caller, toolName: 'session_create', callId, signal, reason: `Create ordinary session ${detail} with Host default permissions`, displayReason: { en: `Create ordinary session ${detail} with Host default permissions`, zh: `使用宿主默认权限新建普通会话 ${detail}` } });
+    const outcome = await approval.request({ agent: caller, toolName: 'session_bridge_create', callId, signal, reason: `Create ordinary session ${detail} with Host default permissions`, displayReason: { en: `Create ordinary session ${detail} with Host default permissions`, zh: `使用宿主默认权限新建普通会话 ${detail}` } });
     if (outcome !== 'allowed-once') throw new Error(`Session creation not approved: ${outcome}.`);
     const currentPath = await realpath(location);
     const current = await stat(currentPath, { bigint: true });

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "跨会话协作",
-    "description": "为普通会话增加 session_create、session_list、session_read、session_send 和 session_watch。新建会话前会显示目标路径和标题并请求确认。可在用户授权的统筹范围内查找负责人、读取必要历史、发送带来源的消息与跟进进度。运行中在后续安全步骤接收，空闲时唤醒；查历史与状态不唤醒。发送回执仅代表收件箱接受，不代表已读或任务完成。仅当前 DSH 宿主可访问的普通会话；不接管子代理、归档恢复或权限审批。"
+    "description": "为普通会话增加 session_bridge_create、session_list、session_read、session_send 和 session_watch。新建会话前会显示目标路径和标题并请求确认。可在用户授权的统筹范围内查找负责人、读取必要历史、发送带来源的消息与跟进进度。运行中在后续安全步骤接收，空闲时唤醒；查历史与状态不唤醒。发送回执仅代表收件箱接受，不代表已读或任务完成。仅当前 DSH 宿主可访问的普通会话；不接管子代理、归档恢复或权限审批。"
   }
 }

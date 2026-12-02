@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SessionBridge } from '../lib/bridge.js';
 import { apply, registerTools } from '../lib/index.js';
 
-const toolNames = ['session_create', 'session_list', 'session_read', 'session_send', 'session_watch'];
+const toolNames = ['session_bridge_create', 'session_list', 'session_read', 'session_send', 'session_watch'];
 
 function scope() {
   const tools = new Map();
@@ -102,7 +102,7 @@ const execution = agent => ({ agent, signal: new AbortController().signal });
 test('create fails closed before mutation without explicit approval', async () => {
   const f = environment();
   registerTools(f.ctx, new SessionBridge(f.ctx, new AbortController().signal, f.deliveriesOf));
-  const create = f.ctx.registered.get('session_create');
+  const create = f.ctx.registered.get('session_bridge_create');
   const args = { cwd: process.cwd(), title: 'Scoped chat' };
   for (const outcome of ['rejected', 'unavailable', 'cancelled']) {
     f.ctx.approval.request = async req => {
@@ -125,14 +125,14 @@ test('create refuses a workspace moved while approval was pending', async () => 
     f.ctx.workspaceRegistry.get = () => ({ path: '/' });
     return 'allowed-once';
   };
-  await assert.rejects(f.ctx.registered.get('session_create').execute({ workspaceId: 'workspace-1', title: 'Scoped chat' }, execution(f.caller)), /Workspace changed/);
+  await assert.rejects(f.ctx.registered.get('session_bridge_create').execute({ workspaceId: 'workspace-1', title: 'Scoped chat' }, execution(f.caller)), /Workspace changed/);
   assert.deepEqual(f.calls, []);
 });
 
 test('create returns an existing ID on attachment or rename failure without starting a turn', async () => {
   const f = environment();
   registerTools(f.ctx, new SessionBridge(f.ctx, new AbortController().signal, f.deliveriesOf));
-  const create = f.ctx.registered.get('session_create');
+  const create = f.ctx.registered.get('session_bridge_create');
   const args = { workspaceId: 'workspace-1', title: 'Scoped chat' };
   f.ctx.sessionController.rename = async () => { throw new Error('rename did not commit'); };
   const unnamed = await create.execute(args, execution(f.caller));
@@ -153,9 +153,10 @@ test('registerTools uses real defineTool schema validation and serializable JSON
   const f = environment();
   const lifetime = new AbortController();
   const dispose = registerTools(f.ctx, new SessionBridge(f.ctx, lifetime.signal, f.deliveriesOf));
+  assert.equal(f.ctx.registered.has('session_create'), false, 'the bridge must not register the old host tool name');
   assert.deepEqual([...f.ctx.registered.keys()].sort(), toolNames);
   const valid = {
-    session_create: { workspaceId: 'example-workspace', title: 'Example session' },
+    session_bridge_create: { workspaceId: 'example-workspace', title: 'Example session' },
     session_list: {},
     session_read: { sessionId: 'target' },
     session_send: { sessionId: 'target', message: 'synthetic message', requestId: 'smoke-1' },

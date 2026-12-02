@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- 将插件创建工具更名为 `session_bridge_create`，不保留旧别名；审批审计使用同一个新名称。创建与交接仍分开。
+
 ## 0.2.0
 
 - 新增 `session_create`：在来源会话确认目标路径和标题后创建普通会话，可另行调用 `session_send` 交接。

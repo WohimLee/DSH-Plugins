@@ -69,7 +69,7 @@ const persistedRelayTarget = 'bridge-host-persisted-relay';
 const persistedRelay = { sessionId: persistedRelayTarget, message: 'persisted relay sentinel', requestId: 'persisted-relay' };
 const selectedModel = 'non-default-synthetic-model';
 const selectedEffort = 'synthetic-high';
-const names = ['session_list', 'session_read', 'session_send', 'session_watch', 'session_create'];
+const names = ['session_list', 'session_read', 'session_send', 'session_watch', 'session_bridge_create'];
 const provider = 'bridge-synthetic', model = 'no-inference';
 let callCounter = 0;
 let plugin;
@@ -141,6 +141,8 @@ async function create(id, cwd, extra = {}) {
 }
 function assertScoped(agent, expected = true) {
   for (const name of names) assert.equal(Boolean(agent.ctx.tools.get(name, agent)), expected, `${name} scope for ${agent.id}`);
+  // This isolated host omits the host-owned session_create tool.
+  assert.equal(agent.ctx.tools.get('session_create', agent), undefined, `bridge registered the old name for ${agent.id}`);
 }
 async function waitGate(options, gate) {
   options.signal?.throwIfAborted();
@@ -236,7 +238,7 @@ try {
     assertScoped(caller, false);
     plugin = ctx.plugin(Plugin); await plugin;
     assertScoped(caller);
-    for (const name of names) assert.equal(ctx.tools.get(name), undefined, `${name} leaked into the root tool layer`);
+    for (const name of [...names, 'session_create']) assert.equal(ctx.tools.get(name), undefined, `${name} leaked into the root tool layer`);
     // Created AFTER mount: tests the real agent/created event path.
     const targetHandle = await create('bridge-host-target', rootB);
     const target = targetHandle.agent;
@@ -305,7 +307,7 @@ try {
       const beforeCreated = created.length;
       const beforeEvents = caller.session.snapshotEvents().length;
       plan(caller.id, [async function* () {
-        const block = { type: 'tool-call', id: callId, name: 'session_create', arguments: JSON.stringify(args) };
+        const block = { type: 'tool-call', id: callId, name: 'session_bridge_create', arguments: JSON.stringify(args) };
         yield { type: 'block-start', index: 0, blockType: 'tool-call' };
         yield { type: 'block-end', index: 0, block };
         yield { type: 'finish', reason: { kind: 'tool-calls' } };
@@ -317,7 +319,7 @@ try {
           assert.fail(`source turn completed before requesting approval: ${JSON.stringify(caller.session.snapshotEvents().slice(beforeEvents).filter(event => event.type === 'tool/result'))}`);
         })]);
         assert.equal(req.agent, caller);
-        assert.equal(req.toolName, 'session_create');
+        assert.equal(req.toolName, 'session_bridge_create');
         assert.equal(req.callId, callId);
         assert.ok(req.reason.includes(args.title));
         assert.ok(req.reason.includes(await realpath(args.cwd ?? workspace.path)));
@@ -333,7 +335,7 @@ try {
       const audit = events.filter(event => ['turn/start', 'approval/asked', 'approval/decided', 'turn/end'].includes(event.type));
       assert.deepEqual(audit.map(event => event.type), ['turn/start', 'approval/asked', 'approval/decided', 'turn/end']);
       assert.equal(audit[1].data.callId, callId);
-      assert.equal(audit[1].data.toolName, 'session_create');
+      assert.equal(audit[1].data.toolName, 'session_bridge_create');
       assert.deepEqual(audit[2].data, { id: audit[1].data.id, outcome: decision });
       const results = events.filter(event => event.type === 'tool/result');
       assert.equal(results.length, 1);
@@ -345,7 +347,7 @@ try {
     assert.deepEqual(denied.newAgents, []);
     assert.equal(denied.result.isError, true, JSON.stringify(denied.result));
     assert.match(JSON.stringify(denied.result), /reject|denied/i);
-    check('session_create rejection through real approval writes one source-turn audit pair and creates no agent', { callId: denied.callId });
+    check('session_bridge_create rejection through real approval writes one source-turn audit pair and creates no agent', { callId: denied.callId });
 
     for (const location of [{ cwd: rootB }, { workspaceId: workspace.id }]) {
       const title = location.cwd ? 'Bridge session by directory' : 'Bridge session by workspace';
@@ -373,7 +375,7 @@ try {
       assert.equal(relays(opened)[0].data.source.sessionId, caller.id);
       assert.equal(ctx.sessionTitle.get(opened.session)?.title, title);
       assert.equal(requests.filter(request => request.sessionId === sessionId).length, 1);
-      check('session_create allowed once in a real source turn creates a named idle root, then session_send wakes it',
+      check('session_bridge_create allowed once in a real source turn creates a named idle root, then session_send wakes it',
         { callId: approved.callId, sessionId, location, cwd: opened.session.header.cwd, title, messageId: send.messageId });
     }
 
@@ -385,7 +387,9 @@ try {
     assert.equal(relays(target)[0].data.source.sessionId, caller.id);
     assert.match(text(relays(target)[0].data), /agent relay, not a new human instruction/);
     const idleRequest = requests.find(request => request.sessionId === target.id);
+    assert.ok(idleRequest, 'idle relay must reach the actual model adapter');
     for (const name of names) assert.ok(idleRequest.tools.includes(name), `${name} absent from actual AgentLoop model-facing schema`);
+    assert.equal(idleRequest.tools.includes('session_create'), false, 'the isolated model request must not advertise the old bridge name');
     const afterIdle = requests.length;
     await invoke(caller, 'session_list', { query: target.id });
     await invoke(caller, 'session_read', { sessionId: target.id });
