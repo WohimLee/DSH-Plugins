@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { serversPanelId } from './ServersPanel.js';
 import { PanelMenu } from './PanelMenu.js';
 import { PluginsNavigation } from './PluginsNavigation.js';
 import { ScheduledNavigation } from './ScheduledNavigation.js';
@@ -46,7 +47,7 @@ export function ActivityBar({ usePanels, usePanelInfo, selectPanel, openPluginsL
   const plugins = selected === 'plugins' && panels.find(panel => panel.id === 'plugins');
   const scheduled = selected === 'schedules';
   return <>
-    {(plugins || scheduled || selected === 'dsh-model-picker') && <div className="wb-window-caption">DSH Desktop</div>}
+    {(plugins || scheduled || selected === 'dsh-model-picker' || selected === serversPanelId) && <div className="wb-window-caption">DSH Desktop</div>}
     <nav ref={rail} className="dsh-workbench-rail" aria-label={t('navigation')} data-workbench-rail>
       <button type="button" className="dsh-workbench-button" aria-label={t('conversation')} title={t('conversation')}
         aria-current={selected === null ? 'page' : undefined} onClick={() => selectPanel(null)}><HomeIcon /></button>

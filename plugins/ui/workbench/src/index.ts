@@ -10,14 +10,18 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import { contribution, service } from './remote.js';
 import { deleteSession, finishSessionDeletions } from './delete-session.js';
 
+import { SshConnection } from './ssh.js';
+
 export const name = 'dsh-workbench';
 export const inject = ['typert', 'sessionController', 'workingDirectory', 'sessionPersistence', 'agents', 'sessions', 'workspaceRegistry'];
 type SessionId = Parameters<Context['sessionController']['resolveAgent']>[0];
 
 export class WorkbenchSessions extends TypertRemoteService {
+  private readonly ssh = new SshConnection();
   private readonly deleting = new Set<string>();
   constructor(ctx: Context) {
     super(ctx, service);
+    ctx.effect(() => async () => { await this.ssh.dispose(); });
     ctx.effect(() => ctx.typert.register({ package: name, face: 'host', schemas: [],
       invocations: contribution.descriptors, model: { services: [], events: [], objects: [] } }));
   }
@@ -26,6 +30,27 @@ export class WorkbenchSessions extends TypertRemoteService {
     if (this.ctx.invocation?.peer.principal.kind !== 'owner') {
       throw new RemoteError('workbench/denied', 'Host owner required', undefined);
     }
+  }
+
+  @Remote
+  sshStatus(signal: AbortSignal) {
+    this.owner();
+    signal.throwIfAborted();
+    return this.ssh.status();
+  }
+
+  @Remote
+  sshConnect(target: string, port: number, signal: AbortSignal) {
+    this.owner();
+    signal.throwIfAborted();
+    return this.ssh.connect(target, port);
+  }
+
+  @Remote
+  sshDisconnect(signal: AbortSignal) {
+    this.owner();
+    signal.throwIfAborted();
+    return this.ssh.disconnect();
   }
 
   private async agent(sessionId: string, signal: AbortSignal) {
