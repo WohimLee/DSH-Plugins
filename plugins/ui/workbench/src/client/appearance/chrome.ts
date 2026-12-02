@@ -118,7 +118,23 @@ ${darwin} ${management} :is(button, a[href], input, select, textarea, summary, [
 ${darwin} > :is([data-side="sidebar"], [data-side="rightbar"]) {
   -webkit-app-region: no-drag;
 }
+/* Keep the host's width measurement and preference mounted; remove only the drag targets. */
+html[data-dsh-workbench] [data-slot="main.conversation"] > [data-phase] > [data-conversation-content] > [data-width-handle],
+[data-workbench-sidebar-resize] { display: none; }
 @media (min-width: 824px) {
+  ${managed}:not([data-sidebar-drawer], [data-rightbar-fullscreen]) [data-workbench-sidebar-resize] {
+    display: block;
+    position: absolute;
+    z-index: 2;
+    inset-block: var(--dsh-frame-top-clearance, 0px) 0;
+    left: var(--wb-secondary-width);
+    inline-size: 8px;
+    transform: translateX(-50%);
+    pointer-events: auto;
+    cursor: col-resize;
+    touch-action: none;
+    -webkit-app-region: no-drag;
+  }
   ${managed} [data-window-drag]:has([data-workbench-brand]) { height: var(--wb-sidebar-header-height); }
   ${darwin}:not([data-sidebar-collapsed]) [data-window-drag] + [data-window-drag]:has([data-workbench-brand]) { margin-block-start: -4px; }
   ${managed} .wb-section-session { padding-block-start: 3px; }

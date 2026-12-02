@@ -318,7 +318,11 @@ export async function apply(ctx, config) {
       }] : [{ id: 'account', header: '账号', question: '选择用于本次操作的账号', options }];
       if (text === 'batch') questions.push({ id: 'backup', question: 'Choose backup accounts', multiSelect: true, options });
       void ctx.userQuestions.ask({ agent, questions })
-        .then(answer => writeFile(config.activity + '.answer', JSON.stringify(answer)))
+        .then(async answer => {
+          const answerPath = config.activity + '.answer';
+          await writeFile(answerPath + '.tmp', JSON.stringify(answer));
+          await rename(answerPath + '.tmp', answerPath);
+        })
         .catch(error => ctx.logger.warn('Question card fixture failed: %s', error));
       return;
     }
@@ -507,7 +511,8 @@ ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panel
 // Only the Model Picker panel contract is needed here. Its actual UI is tested by that plugin.
 function ModelsFixture() {
   const [selected, select] = React.useState(false);
-  return React.createElement('main', {className:'dsh-model-management','data-workbench-models-fixture':'',style:{height:'100%',minHeight:0}},
+  return React.createElement('main', {className:'dsh-model-management','data-workbench-models-fixture':'',style:{height:'100%',minHeight:0,display:'grid'}},
+     React.createElement('nav', {className:'dsh-model-management-nav','aria-label':'Fixture models'}),
     React.createElement('div', {className:'dsh-model-management-body',style:{height:'100%',boxSizing:'border-box',overflow:'auto'}},
       React.createElement('button', {type:'button','aria-pressed':selected,onClick:()=>select(value=>!value)},'Fixture provider'),
       React.createElement('div', {style:{height:'120vh'},'aria-hidden':true})));

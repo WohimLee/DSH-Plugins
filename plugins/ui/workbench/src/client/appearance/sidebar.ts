@@ -1,7 +1,7 @@
 const trackProperty = '--wb-host-sidebar-track';
 const contentTracksProperty = '--wb-host-content-tracks';
 const widthProperty = '--wb-resized-sidebar-width';
-const sidebarHandle = ':scope > [data-side="sidebar"]';
+const managementHandle = '[data-workbench-sidebar-resize]';
 const minimumWidth = 238;
 const maximumWidth = 468;
 
@@ -26,8 +26,10 @@ export function installSidebarResize(frame: HTMLElement): () => void {
   observer.observe(frame, { attributes: true, attributeFilter: ['style', 'data-sidebar-collapsed', 'data-sidebar-drawer'] });
 
   frame.addEventListener('pointerdown', event => {
-    const handle = frame.querySelector<HTMLElement>(sidebarHandle);
-    if (!desktop.matches || !handle || event.target !== handle || event.button !== 0 || drag) return;
+    const handle = event.target;
+    if (!desktop.matches || frame.hasAttribute('data-sidebar-drawer') || !(handle instanceof HTMLElement) ||
+      !(handle.matches(managementHandle) || (handle.parentElement === frame && handle.matches('[data-side="sidebar"]'))) ||
+      event.button !== 0 || drag) return;
     const width = Number.parseFloat(getComputedStyle(handle).left);
     const scale = frame.getBoundingClientRect().width / frame.offsetWidth;
     if (!Number.isFinite(width) || !Number.isFinite(scale) || scale <= 0) return;

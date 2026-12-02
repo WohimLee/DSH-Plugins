@@ -169,19 +169,21 @@ function activityProps({ selected = null } = {}) {
   };
 }
 
-test('activity navigation exposes native and third-party destinations with a single sidebar toggle owned by the host', () => {
-  const html = renderToStaticMarkup(createElement(ActivityBar, activityProps({ selected: 'third-party' })));
+test('the activity bar keeps core destinations above More; an unpinned extension has no rail button', () => {
+  const props = activityProps({ selected: 'third-party' });
+  props.usePanels = select => select([{ id: 'third-party', label: 'Third party', order: -1 },
+    { id: 'schedules', label: 'Scheduled', order: 1 }, { id: 'plugins', label: '插件管理', order: 0 }]);
+  const html = renderToStaticMarkup(createElement(ActivityBar, props));
   assert.match(html, /aria-label="工作台导航"/);
-  for (const label of ['对话', '插件管理', 'Third party', '更多面板']) assert.ok(html.includes('aria-label="' + label + '"'));
-  assert.match(html, /data-workbench-panel="third-party"[^>]+aria-current="page"/);
-  assert.doesNotMatch(html, /切换项目侧栏/);
+  assert.deepEqual(Array.from(html.matchAll(/<button[^>]*aria-label="([^"]+)"/g), match => match[1]),
+    ['对话', '插件管理', 'Scheduled', '更多面板']);
+  assert.doesNotMatch(html, /data-workbench-panel="third-party"|切换项目侧栏/);
 });
 
-test('Home is selected in the conversation and the rail has no session creation action or divider', () => {
+test('Home is selected in the conversation and an empty pinned section has no divider', () => {
   const html = renderToStaticMarkup(createElement(ActivityBar, activityProps()));
-  assert.doesNotMatch(html, /新建会话|dsh-workbench-divider/);
+  assert.doesNotMatch(html, /新建会话|wb-panel-divider/);
   assert.match(html, /aria-label="对话"[^>]+aria-current="page"/);
-  assert.ok(html.includes('data-workbench-panel="third-party"'));
 });
 
 test('agent list follows only reachable catalogs, retains direct parents, and uses live activity', () => {

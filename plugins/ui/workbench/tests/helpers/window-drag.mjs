@@ -14,7 +14,9 @@ export async function checkWindowDrag(page) {
   const root = page.locator('#root');
   const rail = page.locator('[data-workbench-rail]');
   const navigate = async (label, surface) => {
-    await rail.getByRole('button', { name: label, exact: true }).click();
+    const entry = rail.getByRole('button', { name: label, exact: true });
+    if (!await entry.isVisible()) await rail.getByRole('button', { name: 'More panels', exact: true }).click();
+    await entry.click();
     await page.locator(surface).waitFor({ state: 'visible' });
   };
   const readRegion = () => root.evaluate(node => {
