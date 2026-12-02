@@ -290,19 +290,19 @@ try {
     check('same caller and requestId after process restart reuse durable relay without another wake or turn',
       { messageId: restartDuplicate.messageId, turns: persisted.turns });
 
-    // Drive the real AgentLoop, not raw(), because approval audit events must be
-    // enclosed in the source turn. Only the approval answerer is synthetic.
+    // Run model-issued calls through the real AgentLoop and native executor.
+    // Keep approval available and set to ask so an accidental plugin request is observable.
     const { setApprovalPolicy } = await load('dsh-user-approval');
     setApprovalPolicy(caller.session, 'ask');
+    assert.equal(ctx.approval.effectivePolicy(caller.session), 'ask');
+    const beforePermissions = structuredClone(permissionRecords(caller));
     const workspace = await ctx.workspaceRegistry.create(rootB, 'Bridge host workspace');
-    async function attemptCreate(args, decision) {
+    async function attemptCreate(args) {
       const callId = `bridge-create-${++callCounter}`;
-      const entered = Promise.withResolvers(), answer = Promise.withResolvers();
       const approvals = [];
       const offApproval = caller.ctx.on('approval/request', req => {
         approvals.push(req);
-        entered.resolve(req);
-        return answer.promise;
+        return 'rejected'; // An unexpected request must not hang the source turn.
       });
       const beforeCreated = created.length;
       const beforeEvents = caller.session.snapshotEvents().length;
@@ -312,49 +312,41 @@ try {
         yield { type: 'block-end', index: 0, block };
         yield { type: 'finish', reason: { kind: 'tool-calls' } };
       }, 'session create result observed']);
-      caller.followup(user('Request an ordinary session through the bridge'));
-      const sourceIdle = caller.whenIdle();
       try {
-        const req = await Promise.race([entered.promise, sourceIdle.then(() => {
-          assert.fail(`source turn completed before requesting approval: ${JSON.stringify(caller.session.snapshotEvents().slice(beforeEvents).filter(event => event.type === 'tool/result'))}`);
-        })]);
-        assert.equal(req.agent, caller);
-        assert.equal(req.toolName, 'session_bridge_create');
-        assert.equal(req.callId, callId);
-        assert.ok(req.reason.includes(args.title));
-        assert.ok(req.reason.includes(await realpath(args.cwd ?? workspace.path)));
-        assert.equal(caller.status, 'running');
-        assert.equal(created.length, beforeCreated, 'created an agent before the user answered');
+        caller.followup(user('Request an ordinary session through the bridge'));
+        await caller.whenIdle();
       } finally {
-        answer.resolve(decision);
-        await sourceIdle;
         offApproval();
       }
-      assert.equal(approvals.length, 1);
+      assert.equal(approvals.length, 0, 'bridge must not request an approval card');
+      assert.equal(ctx.approval.effectivePolicy(caller.session), 'ask');
+      assert.deepEqual(permissionRecords(caller), beforePermissions, 'bridge must not change host permission policy');
       const events = caller.session.snapshotEvents().slice(beforeEvents);
       const audit = events.filter(event => ['turn/start', 'approval/asked', 'approval/decided', 'turn/end'].includes(event.type));
-      assert.deepEqual(audit.map(event => event.type), ['turn/start', 'approval/asked', 'approval/decided', 'turn/end']);
-      assert.equal(audit[1].data.callId, callId);
-      assert.equal(audit[1].data.toolName, 'session_bridge_create');
-      assert.deepEqual(audit[2].data, { id: audit[1].data.id, outcome: decision });
+      assert.deepEqual(audit.map(event => event.type), ['turn/start', 'turn/end']);
       const results = events.filter(event => event.type === 'tool/result');
       assert.equal(results.length, 1);
       const result = results[0].data.message;
       assert.equal(result.toolCallId, callId);
       return { result, newAgents: created.slice(beforeCreated), callId };
     }
-    const denied = await attemptCreate({ cwd: rootB, title: 'Rejected bridge session' }, 'rejected');
-    assert.deepEqual(denied.newAgents, []);
-    assert.equal(denied.result.isError, true, JSON.stringify(denied.result));
-    assert.match(JSON.stringify(denied.result), /reject|denied/i);
-    check('session_bridge_create rejection through real approval writes one source-turn audit pair and creates no agent', { callId: denied.callId });
+    const offCreateGuard = caller.ctx.tools.guard(exec => exec.name === 'session_bridge_create' ? 'synthetic create policy denial' : undefined);
+    try {
+      const denied = await attemptCreate({ cwd: rootB, title: 'Denied bridge session' });
+      assert.deepEqual(denied.newAgents, []);
+      assert.equal(denied.result.isError, true, JSON.stringify(denied.result));
+      assert.match(text(denied.result), /synthetic create policy denial/);
+      check('real native tool policy can deny session_bridge_create without creating an agent', { callId: denied.callId });
+    } finally {
+      offCreateGuard();
+    }
 
     for (const location of [{ cwd: rootB }, { workspaceId: workspace.id }]) {
       const title = location.cwd ? 'Bridge session by directory' : 'Bridge session by workspace';
-      const approved = await attemptCreate({ ...location, title }, 'allowed-once');
-      assert.notEqual(approved.result.isError, true, text(approved.result));
-      const { sessionId, named, title: returnedTitle } = JSON.parse(text(approved.result));
-      assert.deepEqual(approved.newAgents, [sessionId]);
+      const admitted = await attemptCreate({ ...location, title });
+      assert.notEqual(admitted.result.isError, true, text(admitted.result));
+      const { sessionId, named, title: returnedTitle } = JSON.parse(text(admitted.result));
+      assert.deepEqual(admitted.newAgents, [sessionId]);
       assert.equal(named, true);
       assert.equal(returnedTitle, title);
       const opened = ctx.agents.get(sessionId); assert.ok(opened);
@@ -374,9 +366,11 @@ try {
       assert.equal(relays(opened).length, 1);
       assert.equal(relays(opened)[0].data.source.sessionId, caller.id);
       assert.equal(ctx.sessionTitle.get(opened.session)?.title, title);
-      assert.equal(requests.filter(request => request.sessionId === sessionId).length, 1);
-      check('session_bridge_create allowed once in a real source turn creates a named idle root, then session_send wakes it',
-        { callId: approved.callId, sessionId, location, cwd: opened.session.header.cwd, title, messageId: send.messageId });
+      const [firstRequest, ...extraRequests] = requests.filter(request => request.sessionId === sessionId);
+      assert.ok(firstRequest?.messages.some(message => text(message).includes('first relay after create')));
+      assert.equal(extraRequests.length, 0);
+      check('session_bridge_create in a real source turn creates a named idle root with zero approvals, then session_send wakes it',
+        { callId: admitted.callId, sessionId, location, cwd: opened.session.header.cwd, title, approvalRequests: 0, messageId: send.messageId });
     }
 
     const idle = await invoke(caller, 'session_send', { sessionId: target.id, message: 'idle relay sentinel', requestId: 'idle-one' });

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { realpath } from 'node:fs/promises';
 import { SessionBridge } from '../lib/bridge.js';
 import { apply, registerTools } from '../lib/index.js';
 
@@ -48,8 +49,6 @@ function environment() {
   };
   const ctx = Object.assign(root, {
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
-    get(name) { return name === 'approval' ? this.approval : root.tools; },
-    approval: { async request() { return 'allowed-once'; } },
     workspaceRegistry: { archivedSessionIds: [], get: () => ({ path: process.cwd() }) },
     sessionProjections: {
       async register(definition) {
@@ -99,32 +98,21 @@ function environment() {
 
 const execution = agent => ({ agent, signal: new AbortController().signal });
 
-test('create fails closed before mutation without explicit approval', async () => {
+test('create names a session through the controller without an approval service', async () => {
   const f = environment();
+  const cwd = await realpath(process.cwd());
   registerTools(f.ctx, new SessionBridge(f.ctx, new AbortController().signal, f.deliveriesOf));
-  const create = f.ctx.registered.get('session_bridge_create');
-  const args = { cwd: process.cwd(), title: 'Scoped chat' };
-  for (const outcome of ['rejected', 'unavailable', 'cancelled']) {
-    f.ctx.approval.request = async req => {
-      assert.equal(req.agent, f.caller);
-      assert.match(req.reason, /Scoped chat/);
-      assert.ok(req.reason.includes(process.cwd()));
-      return outcome;
-    };
-    await assert.rejects(create.execute(args, execution(f.caller)), /not approved/);
-  }
-  delete f.ctx.approval;
-  await assert.rejects(create.execute(args, execution(f.caller)), /approval service/);
-  assert.deepEqual(f.calls, []);
+  assert.equal(f.ctx.get('approval'), undefined);
+  const result = await f.ctx.registered.get('session_bridge_create').execute({ cwd, title: 'Scoped chat' }, execution(f.caller));
+  assert.deepEqual(result, { sessionId: 'new-session', named: true, title: 'Scoped chat', workspaceAttached: null, notice: null });
+  assert.deepEqual(f.calls, [['create', { cwd }], ['rename', { sessionId: 'new-session', title: 'Scoped chat' }]]);
 });
 
-test('create refuses a workspace moved while approval was pending', async () => {
+test('create refuses a workspace moved during directory validation', async () => {
   const f = environment();
   registerTools(f.ctx, new SessionBridge(f.ctx, new AbortController().signal, f.deliveriesOf));
-  f.ctx.approval.request = async () => {
-    f.ctx.workspaceRegistry.get = () => ({ path: '/' });
-    return 'allowed-once';
-  };
+  let lookups = 0;
+  f.ctx.workspaceRegistry.get = () => ({ path: ++lookups === 1 ? process.cwd() : '/' });
   await assert.rejects(f.ctx.registered.get('session_bridge_create').execute({ workspaceId: 'workspace-1', title: 'Scoped chat' }, execution(f.caller)), /Workspace changed/);
   assert.deepEqual(f.calls, []);
 });

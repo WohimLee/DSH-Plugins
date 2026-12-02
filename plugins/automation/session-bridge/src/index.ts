@@ -13,10 +13,10 @@ export function registerTools(ctx: Context, bridge: SessionBridge): () => void {
   const register = (tool: Parameters<Context['tools']['register']>[0]) => { disposers.push(ctx.tools.register(tool)); };
   register(defineTool({
     name: 'session_bridge_create',
-    description: 'Create a new ordinary DSH session, not a subagent, only when the human user authorized creating one for the task. Specify exactly one existing location. Does not post a message or begin a turn. Use the returned sessionId with session_send for separately authorized handoff. Each approved call creates a new session. If stopped or the result is lost, search for the intended title and directory with session_list and verify before considering another creation; do not blindly retry.',
+    description: 'Create a new ordinary DSH session, not a subagent, only for an authorized task when the human user requested creation or an applicable user-established project workflow authorizes it. Specify exactly one existing location. Does not post a message or begin a turn. Use the returned sessionId with session_send for handoff within the authorized task scope. Each approved call creates a new session. If stopped or the result is lost, search for the intended title and directory with session_list and verify before considering another creation; do not blindly retry.',
     parameters: { title: { type: 'string', required: true, description: 'New chat title, 1–120 characters.' }, cwd: { type: 'string', description: 'Existing absolute directory on the DSH Host; exclusive with workspaceId.' }, workspaceId: { type: 'string', description: 'Existing DSH workspace ID; exclusive with cwd.' } },
     output,
-    async execute(args, exec) { return bridge.create(bridge.caller(exec.agent), args, bridge.signal(exec.signal), exec.callId); },
+    async execute(args, exec) { return bridge.create(bridge.caller(exec.agent), args, bridge.signal(exec.signal)); },
   }));
   register(defineTool({
     name: 'session_list',

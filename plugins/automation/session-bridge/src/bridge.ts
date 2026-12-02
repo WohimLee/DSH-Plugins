@@ -2,14 +2,12 @@ import { createHash } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
-import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { SessionId } from '@deepseek-ai/dsh-session';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import type { SessionState, SessionSummary, SessionWireEvent } from '@deepseek-ai/dsh-api-session-controller';
 import type {} from '@deepseek-ai/dsh-session-query';
 import type {} from '@deepseek-ai/dsh-workspace';
-import type {} from '@deepseek-ai/dsh-user-approval';
 import type { Deliveries } from './projection.js';
 import type { Session } from '@deepseek-ai/dsh-session';
 
@@ -65,7 +63,7 @@ export class SessionBridge {
       return observation.header;
     } finally { observation[Symbol.dispose](); }
   }
-  async create(caller: Agent, args: { cwd?: string; workspaceId?: string; title: string }, signal: AbortSignal, callId?: ToolRunContext['callId']): Promise<{ sessionId: string; named: boolean; title: string | null; workspaceAttached: boolean | null; notice: string | null }> {
+  async create(caller: Agent, args: { cwd?: string; workspaceId?: string; title: string }, signal: AbortSignal): Promise<{ sessionId: string; named: boolean; title: string | null; workspaceAttached: boolean | null; notice: string | null }> {
     this.caller(caller); signal.throwIfAborted();
     const title = args.title.trim();
     if (!title || title.length > 120 || /[\u0000-\u001f\u007f]/u.test(args.title)) throw new Error('Title must contain 1–120 non-control characters.');
@@ -80,15 +78,10 @@ export class SessionBridge {
     const initial = await stat(canonical, { bigint: true });
     if (!initial.isDirectory()) throw new Error('An existing absolute Host directory is required.');
     this.caller(caller); signal.throwIfAborted();
-    const approval = this.ctx.get('approval');
-    if (!approval) throw new Error('Session creation requires the Host approval service.');
-    const detail = `${JSON.stringify(title)} — ${JSON.stringify(canonical)}`;
-    const outcome = await approval.request({ agent: caller, toolName: 'session_bridge_create', callId, signal, reason: `Create ordinary session ${detail} with Host default permissions`, displayReason: { en: `Create ordinary session ${detail} with Host default permissions`, zh: `使用宿主默认权限新建普通会话 ${detail}` } });
-    if (outcome !== 'allowed-once') throw new Error(`Session creation not approved: ${outcome}.`);
     const currentPath = await realpath(location);
     const current = await stat(currentPath, { bigint: true });
-    if (currentPath !== canonical || !current.isDirectory() || current.dev !== initial.dev || current.ino !== initial.ino) throw new Error('Approved directory changed after approval.');
-    if (workspace !== undefined && this.ctx.workspaceRegistry.get(workspace)?.path !== location) throw new Error('Workspace changed after approval.');
+    if (currentPath !== canonical || !current.isDirectory() || current.dev !== initial.dev || current.ino !== initial.ino) throw new Error('Target directory changed during validation.');
+    if (workspace !== undefined && this.ctx.workspaceRegistry.get(workspace)?.path !== location) throw new Error('Workspace changed during validation.');
     this.caller(caller); signal.throwIfAborted();
     let created;
     try {
