@@ -1,3 +1,4 @@
+import { runningTaskSessions, taskCompletionUnread, taskGoal } from './task-status.js';
 import { Glyph, type Icon } from './Glyph.js';
 import { ActivityList } from './ActivityList.js';
 import { pendingLabel, SessionTail, visiblePendingKind } from './SessionTail.js';
@@ -83,9 +84,9 @@ function SessionTitle({ title }: { title: string }) {
   </span>;
 }
 
-function SessionItem({ session, status, selected, depth, pinned, busy, unread, scheduled, dragProps, drop, open, toggle, menu, t, useSessionAccess }: {
+function SessionItem({ session, status, selected, depth, pinned, busy, unread, running, scheduled, dragProps, drop, open, toggle, menu, t, useSessionAccess }: {
   session: ReturnType<Context['sessions']['list']['getSnapshot']>['byId'][SessionId];
-  status?: SessionStatus; selected: boolean; depth: number; pinned: boolean; busy: boolean; unread: boolean; scheduled: boolean;
+  status?: SessionStatus; selected: boolean; depth: number; pinned: boolean; busy: boolean; unread: boolean; running: boolean; scheduled: boolean;
   dragProps: React.HTMLAttributes<HTMLDivElement>; drop?: string;
   open: () => void; toggle: () => void; menu: (event: MouseEvent) => void;
   t: WorkspaceTreeProps['t']; useSessionAccess: WorkspaceTreeProps['useSessionAccess'];
@@ -99,7 +100,7 @@ function SessionItem({ session, status, selected, depth, pinned, busy, unread, s
       title={session.displayTitle} onClick={open}>
       <SessionTitle title={session.displayTitle} />
     </button>
-    <SessionTail scheduled={scheduled} running={status?.running ?? session.running} unread={unread} pending={pending} t={t} actions={{
+    <SessionTail scheduled={scheduled} running={running} unread={unread} pending={pending} t={t} actions={{
       menu: <Action label={t('sessionMenu')} icon="more" run={menu} />,
       pin: allowed ? <Action label={t(pinned ? 'unpinChat' : 'pinChat')} icon={pinned ? 'pinSolid' : 'pinOutline'} pinned={pinned} busy={busy} run={toggle} /> : undefined,
     }} />
@@ -123,6 +124,24 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
   const [sessionRename, setSessionRename] = useState<{ id: SessionId; title: string }>();
   const [removal, setRemoval] = useState<RemovalTarget>();
   const sessions = useSessions(state => state);
+  const runningTasks = useMemo(() => runningTaskSessions(sessions, statuses), [sessions, statuses]);
+  const [goalReadEpoch, setGoalReadEpoch] = useState(0);
+  const goalRead = useRef<SessionId>();
+  const attemptedGoalReads = useRef(new Set<SessionId>());
+  useEffect(() => {
+    const unread = tree.unread ?? [];
+    for (const id of attemptedGoalReads.current) if (!unread.includes(id)) attemptedGoalReads.current.delete(id);
+    if (goalRead.current) return;
+    const candidate = sessions.ids.find(id => unread.includes(id) && sessions.byId[id]?.origin !== 'subagent'
+      && taskGoal(sessions, id) === undefined && !attemptedGoalReads.current.has(id));
+    if (!candidate) return;
+    goalRead.current = candidate;
+    attemptedGoalReads.current.add(candidate);
+    void commands.refreshTaskGoal(candidate).catch(() => {}).finally(() => {
+      goalRead.current = undefined;
+      setGoalReadEpoch(value => value + 1);
+    });
+  }, [commands, goalReadEpoch, sessions, tree.unread]);
   const workspaces = useWorkspaces(state => state);
   const onConversation = usePanelInfo(info => info.activePanelId === null);
   useEffect(() => { if (!onConversation) closeMenu(); }, [onConversation, closeMenu]);
@@ -329,7 +348,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
     .map(id => sessions.byId[id as SessionId])
     .filter(session => !archived.has(session.id) && (!session.blank || session.title))
     .map(session => <SessionItem key={session.id} session={session} selected={session.id === active && onConversation}
-        status={statuses.get(session.id)} depth={depth} pinned={pins.has(session.id)} busy={pinning !== undefined} unread={tree.unread?.includes(session.id) ?? false}
+        status={statuses.get(session.id)} running={runningTasks.has(session.id)} depth={depth} pinned={pins.has(session.id)} busy={pinning !== undefined} unread={taskCompletionUnread(sessions, session.id, tree.unread?.includes(session.id) ?? false)}
         scheduled={scheduledSessions.has(session.id)}
         dragProps={drag.row({ kind: 'session', id: session.id, parent: project })}
         drop={drag.highlight?.id === session.id ? drag.highlight.placement : undefined}
@@ -463,7 +482,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
   if (activityOpen) for (const [project, ids] of chatGroups) {
     for (const id of ids) projectNames.set(id, projects.get(project)?.title ?? t('ungrouped'));
   }
-  return <>{activityOpen && <ActivityList sessions={sessions} statuses={statuses} archived={archived} unread={tree.unread ?? []}
+  return <>{activityOpen && <ActivityList sessions={sessions} statuses={statuses} runningTasks={runningTasks} archived={archived} unread={tree.unread ?? []}
     active={onConversation ? active : undefined} projects={projectNames} scheduledSessions={scheduledSessions} open={openChat} preview={commands.replyPreview} t={t} />}
     <div hidden={activityOpen} ref={bindScrollerRef} className="wb-tree" aria-label={t('projects')} data-workbench-tree>
     {draft && nameSection(draft)}

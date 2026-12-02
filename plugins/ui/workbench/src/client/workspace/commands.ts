@@ -54,6 +54,7 @@ export function workspaceCommands(ctx: Context, signal: AbortSignal) {
       const directory = value(await ctx.remote.workbenchSessions.directory(id, signal));
       await navigator.clipboard.writeText(directory);
     },
+    refreshTaskGoal: (id: SessionId) => ctx.sessions.refreshProjections(id),
     async replyPreview(id: SessionId, request: AbortSignal): Promise<string> {
       const result = value(await ctx.remote.session.projections({ sessionId: id }, AbortSignal.any([signal, request])));
       const outline = result?.values.turnOutline;

@@ -45,7 +45,7 @@ export async function createProbe(temp, runtimeVersion) {
   ].join('\n');
   await writeFile(join(directory, 'lib/index.js'), `
 import { readFileSync, unwatchFile, watchFile } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 export const inject = ['workspaceController', 'sessionController', 'agents', 'sessions', 'sessionPersistence', 'attachments', 'schedule', 'userQuestions', 'approval'];
 export async function apply(ctx, config) {
@@ -86,6 +86,39 @@ export async function apply(ctx, config) {
     await ctx.sessionController.rename({ sessionId, title: 'Workbench ' + suffix });
   }
   const recordSubagent = async (stage) => {
+    if (stage === 'pause-goal' || stage === 'complete-goal' || stage === 'clear-goal') {
+      const result = await ctx.sessionController.resolveAgent('workbench-test-beta');
+      if ('error' in result) throw new Error('Missing goal fixture session');
+      const session = result.agent.session;
+      const change = { kind: 'goal/change', version: 1 };
+      if (stage === 'pause-goal') {
+        const now = Date.now();
+        const goal = { id: 'workbench-task-status-' + randomUUID(), objective: 'Keep the Workbench fixture goal unfinished', maxGoalRounds: 10 };
+        const snapshot = (operation, phase, revision) => ['goal/change', {
+          ...change, operation, roundsStarted: 0, createdAt: now, updatedAt: now,
+          goal: { ...goal, phase, revision },
+        }];
+        // Seed the real goal projection without activating its continuation driver.
+        session.append([snapshot('create', 'active', 1), snapshot('pause', 'paused', 2)]);
+      } else {
+        const prior = session.ownEvents().findLast(event => event.type === 'goal/change')?.data;
+        if (!prior?.goal?.id.startsWith('workbench-task-status-')) throw new Error('Missing fixture goal snapshot');
+        const { goal, createdAt, roundsStarted } = prior;
+        if (stage === 'clear-goal') {
+          session.append('goal/change', {
+            ...change, operation: 'clear', cleared: { id: goal.id, revision: goal.revision + 1 }, clearedAt: Date.now(),
+          });
+        } else {
+          if (goal.phase !== 'paused') throw new Error('Expected paused fixture goal');
+          session.append('goal/change', {
+            ...change, operation: 'complete', createdAt, roundsStarted, updatedAt: Date.now(),
+            goal: { ...goal, phase: 'complete', revision: goal.revision + 1 },
+          });
+        }
+      }
+      await ctx.sessions.flush(session);
+      return;
+    }
     const id = 'workbench-child-record';
     if (stage === 'done') {
       const agent = ctx.agents.get(id);
@@ -166,7 +199,9 @@ export async function apply(ctx, config) {
       // Plan mode submits this same native review intent to userQuestions.ask.
       answer = await ctx.userQuestions.ask({ agent, questions: [question] });
     }
-    await writeFile(config.activity + '.pending-answer', JSON.stringify(answer));
+    const answerPath = config.activity + '.pending-answer';
+    await writeFile(answerPath + '.tmp', JSON.stringify(answer));
+    await rename(answerPath + '.tmp', answerPath);
   }
   async function recordQuestionReply(kind) {
     const agent = ctx.agents.get('workbench-test-alpha');
@@ -296,7 +331,16 @@ export async function apply(ctx, config) {
       ctx.emit('agent/status', { agent, status: agent.status });
       return;
     }
-    if (id === 'subagent-fixture') { void recordSubagent(text).catch(error => ctx.logger.warn('Subagent fixture failed: %s', error)); return; }
+    if (id === 'subagent-fixture') {
+      const fixtureStatus = id => {
+        const agent = ctx.agents.get(id);
+        return agent ? agent.status ?? 'idle' : 'missing';
+      };
+      void recordSubagent(text).then(() => writeFile(config.activity + '.subagent-status', JSON.stringify({
+        eventId, parent: fixtureStatus('workbench-test-beta'), child: fixtureStatus('workbench-child-record'),
+      }))).catch(error => ctx.logger.warn('Subagent fixture failed: %s', error));
+      return;
+    }
     if (id === 'session-deletion-fixture') {
       void (async () => {
         const locations = {};

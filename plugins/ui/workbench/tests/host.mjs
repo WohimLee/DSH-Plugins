@@ -36,7 +36,24 @@ function run(command, args, cwd = temp, childEnv = env) {
   });
 }
 const command = args => run(process.execPath, [cli, ...args]);
-const recordMessage = (id, text) => writeFile(join(temp, 'activity'), JSON.stringify({ id, text, eventId: crypto.randomUUID() }));
+const recordMessage = async (id, text) => {
+  const eventId = crypto.randomUUID();
+  await writeFile(join(temp, 'activity'), JSON.stringify({ id, text, eventId }));
+  return eventId;
+};
+async function setSubagentFixture(stage) {
+  const eventId = await recordMessage('subagent-fixture', stage);
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    const report = await readFile(join(temp, 'activity.subagent-status'), 'utf8')
+      .then(JSON.parse).catch(error => {
+        if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+      });
+    if (report?.eventId === eventId) return report;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error(`Subagent fixture did not acknowledge ${stage}`);
+}
 async function startHost(port = '0', patch) {
   const child = spawn(process.execPath, [cli, 'web', ...(patch ? ['--patch', patch] : []), '--port', port, '--no-open'],
     { cwd: temp, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -1915,11 +1932,10 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
     return { stop: () => { read(observer.takeRecords()); observer.disconnect(); return count; } };
   });
   try {
-    await recordMessage('subagent-fixture', 'running');
-    // The existing probe watches activity at 100 ms; leave time for its projection
-    // to reach Chromium before checking for a transient popup. The row below must
-    // then actually report Active, so a missing fixture cannot pass this scenario.
-    await new Promise(resolve => setTimeout(resolve, 500));
+    const { parent, child } = await setSubagentFixture('running');
+    assert.deepEqual({ parent, child }, { parent: 'idle', child: 'running' });
+    // Wait for the real session-list projection before checking transient Summary mounts.
+    await spinner.waitFor();
     await assertSummaryClosed('starting a subagent must not open a closed overlay');
   } finally {
     const mounted = await overlayInsertions.evaluate(observer => observer.stop());
@@ -2590,9 +2606,69 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   const agentIcon = await summaryAgent.locator('.wb-agent-icon').evaluate(element => [element.textContent.trim(), getComputedStyle(element).color]);
   await summaryButton.click();
   await assertSummaryClosed('the dock is closed before subagent completion');
-  await recordMessage('subagent-fixture', 'done');
-  await new Promise(resolve => setTimeout(resolve, 500));
+  const goalBar = page.locator('[data-goal-bar]');
+  const pausedGoal = goalBar.getByText('Paused Goal', { exact: true });
+  const paused = await setSubagentFixture('pause-goal');
+  assert.deepEqual({ parent: paused.parent, child: paused.child }, { parent: 'idle', child: 'running' });
+  await goalBar.getByText('Keep the Workbench fixture goal unfinished', { exact: true }).waitFor();
+  await pausedGoal.waitFor();
+  // Use the Workbench menu to isolate the bell/tail priority from unread producers.
+  const bellUnread = bell.locator('.wb-status-unread');
+  const betaUnread = beta.getByRole('img', { name: 'Unread', exact: true });
+  await bellUnread.waitFor({ state: 'detached' });
+  await beta.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as unread' }).click();
+  await page.mouse.move(900, 200);
+  await bellUnread.waitFor();
+  await spinner.waitFor();
+  assert.equal(await betaUnread.count(), 0, 'the running ring wins the parent row tail, not the bell');
+  assertSameColumn(await spinner.boundingBox(), betaClock, 'child-driven running ring and idle clock');
+  await bell.click();
+  await activitySpinner.waitFor();
+  assert.equal(await activityBeta.getByRole('img', { name: 'Unread', exact: true }).count(), 0);
+  assert.ok(await bellUnread.isVisible(), 'opening Activity does not read the running session');
+  assertSameColumn(await activitySpinner.boundingBox(), await tailSlot(activityBeta, 'primary').boundingBox(),
+    'the child-driven ring occupies the Activity primary slot');
+  await bell.click();
+  await spinner.waitFor();
+  const settled = await setSubagentFixture('done');
+  assert.deepEqual({ parent: settled.parent, child: settled.child }, { parent: 'idle', child: 'idle' });
+  await spinner.waitFor({ state: 'detached' });
+  assert.ok(await pausedGoal.isVisible(), 'child completion leaves the goal paused and unfinished');
+  assert.ok(await bellUnread.isVisible(), 'child completion does not clear unread');
+  assert.equal(await betaUnread.count(), 0, 'an unfinished goal suppresses the idle row blue dot, not the bell');
+  await setSubagentFixture('complete-goal');
+  await pausedGoal.waitFor({ state: 'detached' });
+  await betaUnread.waitFor();
+  assert.ok(await bellUnread.isVisible(), 'the persisted goal completion restores the row blue dot without clearing unread');
+  await setSubagentFixture('clear-goal');
+  await goalBar.waitFor({ state: 'detached' });
+  await beta.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as read' }).click();
+  await bellUnread.waitFor({ state: 'detached' });
+  await betaUnread.waitFor({ state: 'detached' });
   await assertSummaryClosed('subagent completion must not reopen a closed dock');
+
+  // Independently exercise native completion unread, with no Mark as unread action.
+  await setSubagentFixture('pause-goal');
+  await pausedGoal.waitFor();
+  await openSummarySession(alpha, 'Workbench alpha', 'workbench-test-alpha');
+  await pausedGoal.waitFor({ state: 'detached' });
+  await bellUnread.waitFor({ state: 'detached' });
+  await recordMessage('running-fixture', 'running');
+  await spinner.waitFor();
+  assert.equal(await bellUnread.count(), 0, 'background work has not finished yet');
+  await recordMessage('running-fixture', 'idle');
+  await spinner.waitFor({ state: 'detached' });
+  await bellUnread.waitFor();
+  assert.equal(await betaUnread.count(), 0, 'native completion lights only the bell while Beta has a paused goal');
+  await setSubagentFixture('complete-goal');
+  await betaUnread.waitFor();
+  assert.ok(await bellUnread.isVisible(), 'the background goal update restores the row dot without acknowledging completion');
+  await setSubagentFixture('clear-goal');
+  await openSummarySession(beta, 'Workbench beta', 'workbench-test-beta');
+  await bellUnread.waitFor({ state: 'detached' });
+  await betaUnread.waitFor({ state: 'detached' });
   await summaryButton.click();
   await dockedSummary.waitFor();
   await summaryAgent.getByText('Done', { exact: true }).waitFor();
@@ -2851,12 +2927,44 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   assert.equal(await recents.getByRole('button', { name: 'New session', exact: true }).isEnabled(), true);
   await recentsLabel.click();
   assert.equal(await rowMenu.count(), 0);
+  // Seed real persisted Goal history and background completion unread before the existing restart.
+  const coldControlUnread = alpha.getByRole('img', { name: 'Unread', exact: true });
+  await bellUnread.waitFor({ state: 'detached' });
+  await setSubagentFixture('pause-goal');
+  await recordMessage('running-fixture', 'running');
+  await spinner.waitFor();
+  await recordMessage('running-fixture', 'idle');
+  await spinner.waitFor({ state: 'detached' });
+  await bellUnread.waitFor();
+  assert.equal(await betaUnread.count(), 0, 'paused Beta has no completion dot before restart');
+  await alpha.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as unread', exact: true }).click();
+  await page.mouse.move(900, 200);
+  await coldControlUnread.waitFor();
+
   await host.stop();
   host = undefined;
   host = await startHost(port);
   await page.goto(host.url);
   await tree.waitFor();
   await dismissSignIn();
+  // Keep Beta unopened: selecting it would warm the projection and acknowledge unread.
+  await coldControlUnread.waitFor();
+  await alpha.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as read', exact: true }).click();
+  await coldControlUnread.waitFor({ state: 'detached' });
+  await bellUnread.waitFor();
+  assert.equal(await betaUnread.count(), 0, 'after cold restart only the bell exposes paused Beta completion');
+  // The restarted probe must recover a paused Goal from disk and complete it without opening Beta.
+  await setSubagentFixture('complete-goal');
+  await betaUnread.waitFor();
+  assert.ok(await bellUnread.isVisible(), 'completing the persisted goal restores the dot without reading Beta');
+  await setSubagentFixture('clear-goal');
+  await beta.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as read', exact: true }).click();
+  await bellUnread.waitFor({ state: 'detached' });
+  await betaUnread.waitFor({ state: 'detached' });
+  console.log('PASS cold restart preserves ordinary unread and paused Goal unread independently.');
   await recentsProject.waitFor();
   await searchSessions.click();
   await query.fill('Renamed child session');

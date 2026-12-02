@@ -1,3 +1,4 @@
+import { taskCompletionUnread } from './task-status.js';
 import { useEffect, useRef, useState } from 'react';
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client';
@@ -8,12 +9,11 @@ import { pendingLabel, SessionTail, visiblePendingKind } from './SessionTail.js'
 type Translator = PropsLocale<'workbench'>['t'];
 type Chat = SessionListState['byId'][SessionId];
 
-function ActivityRow({ chat, project, status, unread, active, scheduled, preview, open, t }: {
-  chat: Chat; project?: string; status?: SessionStatus; unread: boolean; active: boolean; scheduled: boolean;
+function ActivityRow({ chat, project, status, unread, running, active, scheduled, preview, open, t }: {
+  chat: Chat; project?: string; status?: SessionStatus; unread: boolean; running: boolean; active: boolean; scheduled: boolean;
   preview: WorkspaceCommands['replyPreview']; open: (id: SessionId) => void; t: Translator;
 }) {
   const row = useRef<HTMLButtonElement>(null);
-  const running = status?.running ?? chat.running;
   const pending = visiblePendingKind(status, active);
   const [text, setText] = useState('');
   useEffect(() => {
@@ -40,8 +40,8 @@ function ActivityRow({ chat, project, status, unread, active, scheduled, preview
   </button>;
 }
 
-export function ActivityList({ sessions, statuses, archived, unread, active, projects, scheduledSessions, open, preview, t }: {
-  sessions: SessionListState; statuses: SessionStatusSnapshot; archived: ReadonlySet<SessionId>;
+export function ActivityList({ sessions, statuses, runningTasks, archived, unread, active, projects, scheduledSessions, open, preview, t }: {
+  sessions: SessionListState; statuses: SessionStatusSnapshot; runningTasks: ReadonlySet<SessionId>; archived: ReadonlySet<SessionId>;
   unread: readonly string[]; active?: SessionId; projects: ReadonlyMap<string, string>; scheduledSessions: ReadonlySet<string>;
   open: (id: SessionId) => void; preview: WorkspaceCommands['replyPreview']; t: Translator;
 }) {
@@ -50,7 +50,7 @@ export function ActivityList({ sessions, statuses, archived, unread, active, pro
   const today = new Date().toDateString();
   for (const chat of sessions.ids.map(id => sessions.byId[id]).sort((a, b) => b.updatedAt - a.updatedAt)) {
     if (archived.has(chat.id) || chat.origin === 'subagent' || (chat.blank && !chat.title)) continue;
-    if (unread.includes(chat.id) || (statuses.get(chat.id)?.running ?? chat.running)) priority.push(chat);
+    if (unread.includes(chat.id) || runningTasks.has(chat.id)) priority.push(chat);
     else {
       const date = new Date(chat.updatedAt);
       const label = date.toDateString() === today ? t('today') : date.toLocaleDateString();
@@ -66,7 +66,7 @@ export function ActivityList({ sessions, statuses, archived, unread, active, pro
     {sections.map(([label, chats]) => <section key={label} className="wb-tree-section">
       <h3>{label}</h3>
       {chats.map(chat => <ActivityRow key={chat.id} chat={chat} project={projects.get(chat.id) ?? t('ungrouped')}
-        status={statuses.get(chat.id)} unread={unread.includes(chat.id)}
+        status={statuses.get(chat.id)} running={runningTasks.has(chat.id)} unread={taskCompletionUnread(sessions, chat.id, unread.includes(chat.id))}
         active={chat.id === active} scheduled={scheduledSessions.has(chat.id)} open={open} preview={preview} t={t} />)}
     </section>)}
   </div>;
