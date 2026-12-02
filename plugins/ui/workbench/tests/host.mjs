@@ -3157,6 +3157,15 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await tree.waitFor({ state: 'visible' });
   await children(child).locator('[data-row-key="session:workbench-test-beta"]').waitFor();
   console.log('PASS native Plugins navigation, Scheduled row spacing, two menu triggers, native edit, pause/resume and confirmed delete, and return to the same Home session.');
+  await rail.locator('[data-workbench-panel="dsh-workbench:servers"]').click();
+  const serversPanel = page.locator('[data-workbench-servers]');
+  await serversPanel.waitFor({ state: 'visible' });
+  await serversPanel.getByRole('button', { name: 'Add Server', exact: true }).click();
+  assert.equal(await serversPanel.locator('#wb-ssh-target').count(), 1);
+  assert.equal(await serversPanel.locator('#wb-ssh-port').count(), 1);
+  assert.equal(await serversPanel.locator('button[type="submit"]').isDisabled(), true);
+  await homeButton.click();
+  await tree.waitFor({ state: 'visible' });
   assert.equal(await page.locator('[data-sidebar-scrollport] > nav:visible').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Toggle project sidebar' }).count(), 0);
   await rail.getByRole('button', { name: 'More panels' }).click();

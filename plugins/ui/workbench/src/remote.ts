@@ -1,8 +1,12 @@
 import type { InvocationDescriptor, RemoteResult, TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol';
 import { z } from 'zod';
+import type { SshState } from './ssh.js';
 
 export const service = 'workbenchSessions';
 export interface WorkbenchSessionsRemote {
+  sshStatus(signal?: AbortSignal): Promise<RemoteResult<SshState>>;
+  sshConnect(target: string, port: number, signal?: AbortSignal): Promise<RemoteResult<SshState>>;
+  sshDisconnect(signal?: AbortSignal): Promise<RemoteResult<SshState>>;
   createStandalone(signal?: AbortSignal): Promise<RemoteResult<string>>;
   prepareUngroupedDirectory(signal?: AbortSignal): Promise<RemoteResult<string>>;
   directory(sessionId: string, signal?: AbortSignal): Promise<RemoteResult<string>>;
@@ -13,6 +17,9 @@ export interface WorkbenchSessionsRemote {
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteNamespaceMap { workbenchSessions: WorkbenchSessionsRemote }
   interface TypertRemoteMap {
+    'workbenchSessions/sshStatus': WorkbenchSessionsRemote['sshStatus'];
+    'workbenchSessions/sshConnect': WorkbenchSessionsRemote['sshConnect'];
+    'workbenchSessions/sshDisconnect': WorkbenchSessionsRemote['sshDisconnect'];
     'workbenchSessions/deleteSession': WorkbenchSessionsRemote['deleteSession'];
     'workbenchSessions/prepareUngroupedDirectory': WorkbenchSessionsRemote['prepareUngroupedDirectory'];
   }
@@ -35,8 +42,20 @@ const method = (name: string, parameters: InvocationDescriptor['parameters']): I
   cancellation: { parameter: 'signal' },
 });
 const session = parameter('sessionId', 256);
+const sshPort: InvocationDescriptor['parameters'][number] = {
+  name: 'port', wire: 'port', source: 'json', codec: { mode: 'strict', typeSymbol: 'number', create: () => z.number().int().min(1).max(65535) },
+};
+const sshResult = z.discriminatedUnion('phase', [
+  z.strictObject({ phase: z.literal('idle') }),
+  z.strictObject({ phase: z.enum(['connecting', 'connected', 'disconnecting', 'disconnected']), target: z.string(), port: z.number() }),
+  z.strictObject({ phase: z.literal('error'), target: z.string().optional(), port: z.number().optional(),
+    reason: z.enum(['invalidTarget', 'invalidPort', 'unavailable', 'busy', 'hostKey', 'authentication', 'network', 'timeout', 'failed']) }),
+]);
+const sshMethod = (name: string, parameters: InvocationDescriptor['parameters'] = []): InvocationDescriptor => ({
+  ...method(name, parameters), result: { mode: 'strict', typeSymbol: 'SshState', create: () => sshResult },
+});
 export const contribution: TypertRemoteContribution = {
   package: 'dsh-workbench',
   descriptors: [method('createStandalone', []), method('prepareUngroupedDirectory', []), method('directory', [session]), method('setDirectory', [session, parameter('path', 4096)]),
-    method('deleteSession', [session])],
+    method('deleteSession', [session]), sshMethod('sshStatus'), sshMethod('sshConnect', [parameter('target', 255), sshPort]), sshMethod('sshDisconnect')],
 };

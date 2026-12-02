@@ -1,6 +1,6 @@
 // Shared surfaces for the four Workbench destinations. Provider details keep
 // their semantic/status colors and the host retains ownership of window controls.
-const management = ':is([data-plugin-panel], [data-testid="task-manager-page"], .dsh-model-management)';
+const management = ':is([data-plugin-panel], [data-testid="task-manager-page"], .dsh-model-management, [data-workbench-servers])';
 const frame = '[data-slot="root"] > div';
 const globalPanel = '> div > [data-global-panel]';
 const managedFrame = `${frame}:is(:not(:has(${globalPanel})), :has(${management}))`;
@@ -10,12 +10,12 @@ const darwin = `${darwinRoot} ${managedFrame}`;
 const blockedFrame = `${frame}:is([data-sidebar-drawer]:not([data-sidebar-collapsed]), [data-rightbar-fullscreen])`;
 const dragRoot = `${darwinRoot}:not([data-fullscreen], :has(dialog:modal)) #root:not(:has(${blockedFrame})):is(:not(:has(${frame} ${globalPanel})), :has(${frame} ${management}))`;
 const sidebar = 'div:has(> [data-slot="sidebar"])';
-const title = ':is([data-plugin-header-part="title"], [data-testid="task-manager-page"] h1, .dsh-model-management h1)';
-const nav = ':is(.wb-plugins-navigation, [data-workbench-scheduled-navigation], .dsh-model-management-nav)';
-const sidebarTitle = ':is(.wb-plugins-navigation-title, .dsh-model-management-nav > h2, .wb-scheduled-title)';
+const title = ':is([data-plugin-header-part="title"], [data-testid="task-manager-page"] h1, :is(.dsh-model-management, .wb-servers) h1)';
+const nav = ':is(.wb-plugins-navigation, [data-workbench-scheduled-navigation], :is(.dsh-model-management-nav, .wb-servers-nav))';
+const sidebarTitle = ':is(.wb-plugins-navigation-title, :is(.dsh-model-management-nav, .wb-servers-nav) > h2, .wb-scheduled-title)';
 const homeTitle = ':is([data-slot="sidebar.brand.name"] [data-workbench-brand], .wb-source-picker select)';
-const sidebarAction = ':is(.wb-new-section, .wb-plugins-navigation > button, .dsh-model-management-nav > button, .wb-scheduled-new)';
-const sidebarGroup = ':is(.wb-tree-row[data-wb-kind="section"] .wb-tree-label, .dsh-model-management-nav > p, .wb-scheduled-group-title, .wb-scheduled-paused summary)';
+const sidebarAction = ':is(.wb-new-section, .wb-plugins-navigation > button, :is(.dsh-model-management-nav, .wb-servers-nav) > button, .wb-scheduled-new)';
+const sidebarGroup = ':is(.wb-tree-row[data-wb-kind="section"] .wb-tree-label, :is(.dsh-model-management-nav, .wb-servers-nav) > p, .wb-scheduled-group-title, .wb-scheduled-paused summary)';
 
 export const chromeStyles = `
 html[data-dsh-workbench] {
@@ -59,12 +59,12 @@ ${managed} :is(.wb-tree-row, .dsh-workbench-button, ${nav} button):hover:not(:is
   background: var(--wb-hover);
 }
 ${managed} ${nav} { font-family: var(--wb-nav-font); border-color: var(--wb-seam); background: var(--wb-sidebar-fill); }
-${managed} .dsh-model-management {
+${managed} :is(.dsh-model-management, .wb-servers) {
   --connection-canvas: var(--wb-canvas);
   --connection-nav: var(--wb-sidebar-fill);
   --connection-border: var(--wb-seam);
 }
-${managed} .dsh-model-management-nav button[aria-current="page"] {
+${managed} :is(.dsh-model-management-nav, .wb-servers-nav) button[aria-current="page"] {
   background: var(--wb-selection);
   color: var(--connection-text);
   font-weight: 500;
@@ -128,25 +128,25 @@ ${darwin} > :is([data-side="sidebar"], [data-side="rightbar"]) {
     block-size: var(--wb-sidebar-header-height); box-sizing: border-box;
     margin: 0 0 3px; padding-inline: 4px;
   }
-  ${managed} :is(.wb-plugins-navigation, .dsh-model-management-nav) > :is(.wb-plugins-navigation-title, h2) { margin-block-end: 1px; }
-  ${managed} :is(.wb-plugins-navigation > button, .dsh-model-management-nav > button, .wb-scheduled-new) {
+  ${managed} :is(.wb-plugins-navigation, :is(.dsh-model-management-nav, .wb-servers-nav)) > :is(.wb-plugins-navigation-title, h2) { margin-block-end: 1px; }
+  ${managed} :is(.wb-plugins-navigation > button, :is(.dsh-model-management-nav, .wb-servers-nav) > button, .wb-scheduled-new) {
     flex: none; box-sizing: border-box; min-block-size: 32px;
     border: 0; border-radius: 7px; padding: 4px 6px; gap: 8px;
   }
-  ${managed} .dsh-model-management-nav { display: flex; flex-direction: column; gap: 2px; }
-  ${managed} .dsh-model-management-nav > p { margin-inline: 4px; }
+  ${managed} :is(.dsh-model-management-nav, .wb-servers-nav) { display: flex; flex-direction: column; gap: 2px; }
+  ${managed} :is(.dsh-model-management-nav, .wb-servers-nav) > p { margin-inline: 4px; }
   ${managed} :is(.wb-scheduled-group-title, .wb-scheduled-paused summary, .wb-scheduled-row) { padding-inline: 4px; }
   ${managed} [data-plugin-panel] { --plugin-page-top-inset: 25px; --plugin-page-inset: var(--wb-page-inset); }
   ${managed} [data-plugin-bar] > header { align-items: center; }
   ${managed} [data-testid="task-manager-page"] > div:first-child > div { scrollbar-gutter: auto; }
-  ${managed} .dsh-model-management { grid-template-columns: var(--wb-secondary-width) minmax(0, 1fr); }
-  ${managed} .dsh-model-management-body {
+  ${managed} :is(.dsh-model-management, .wb-servers) { grid-template-columns: var(--wb-secondary-width) minmax(0, 1fr); }
+  ${managed} :is(.dsh-model-management-body, .wb-servers-body) {
     padding: calc(25px + var(--dsh-frame-top-clearance, 0px)) var(--wb-page-inset) 24px;
   }
-  ${darwin} .dsh-model-management-nav { padding-block-start: var(--dsh-frame-top-clearance, 48px); }
-  ${darwin}:has(.dsh-model-management) > div:has(> [data-global-panel]) { border-inline-start: 0; }
-  ${darwin} .dsh-model-management-nav { border-inline-end: 0; }
-  ${darwin} .dsh-model-management-body { border-inline-start: 1px solid var(--wb-seam); }
+  ${darwin} :is(.dsh-model-management-nav, .wb-servers-nav) { padding-block-start: var(--dsh-frame-top-clearance, 48px); }
+  ${darwin}:has(:is(.dsh-model-management, .wb-servers)) > div:has(> [data-global-panel]) { border-inline-start: 0; }
+  ${darwin} :is(.dsh-model-management-nav, .wb-servers-nav) { border-inline-end: 0; }
+  ${darwin} :is(.dsh-model-management-body, .wb-servers-body) { border-inline-start: 1px solid var(--wb-seam); }
   ${managed} .wb-window-caption {
     display: grid;
     place-items: center;
@@ -163,7 +163,7 @@ ${darwin},
 ${darwin} > ${sidebar},
 ${darwin} ${management},
 ${darwin} [data-plugin-bar][data-natural]::before,
-${darwin} .dsh-model-management-nav,
+${darwin} :is(.dsh-model-management-nav, .wb-servers-nav),
 ${darwin} [data-slot="conversation.header"] header[data-window-drag] {
   --wb-top-band: var(--dsh-frame-top-clearance, 48px);
   background-image: linear-gradient(to bottom,

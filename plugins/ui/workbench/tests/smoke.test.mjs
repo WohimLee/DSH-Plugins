@@ -27,6 +27,7 @@ test('Client factory preserves native slot owners; disposal restores native navi
   const NativeSettings = () => null, NativeWorkspace = () => null;
   core.register({ name: 'root', children: {
     sidebar: { kind: 'single', scope: 'root' },
+    main: { kind: 'keyed', scope: 'root' },
     'shell.overlay': { kind: 'list', scope: 'root' },
     'conversation.session.header.utilities': { kind: 'list', scope: 'session' },
     'conversation.chat.node': { kind: 'keyed', scope: 'session' },
@@ -91,6 +92,8 @@ test('Client factory preserves native slot owners; disposal restores native navi
     assert.notEqual(core.entriesOfSlot('sidebar.workspaces')[0].component, NativeWorkspace);
     assert.notEqual(core.entriesOfSlot('sidebar.brand.name')[0].component, NativeBrand);
     assert.equal(core.entriesOfSlot('shell.overlay').length, 1);
+    assert.equal(core.entriesOfSlot('main')[0].options.key, 'dsh-workbench:servers');
+    assert.equal(core.entriesOfSlot('sidebar.panellist')[0].options.id, 'dsh-workbench:servers');
     assert.equal(core.entriesOfSlot('conversation.input.left')[0].options.id, 'dsh-workbench:local-file-preview');
     assert.notEqual(core.entriesOfSlot('conversation.chat.user.images')[0].component, NativeUserImages);
     assert.equal(typeof chatEntry('question-reply'), 'function');
@@ -98,7 +101,7 @@ test('Client factory preserves native slot owners; disposal restores native navi
     assert.notEqual(chatEntry('turn-trigger'), NativeTrigger);
     assert.equal(chatEntry('tool-call'), NativeTool);
   } finally { for (const off of cleanups.reverse()) await off(); }
-  for (const slot of ['shell.overlay', 'sidebar.session.action', 'conversation.session.header.utilities', 'conversation.hero.frame', 'sidebar.right.tab.guide', 'sidebar.right.pane.tab.title', 'conversation.input.left']) {
+  for (const slot of ['main', 'sidebar.panellist', 'shell.overlay', 'sidebar.session.action', 'conversation.session.header.utilities', 'conversation.hero.frame', 'sidebar.right.tab.guide', 'sidebar.right.pane.tab.title', 'conversation.input.left']) {
     assert.equal(core.entriesOfSlot(slot).length, 0);
   }
   assert.equal(core.entriesOfSlot('sidebar.brand.name')[0].component, NativeBrand);

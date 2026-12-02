@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client';
 
 export interface PanelEntry { readonly id: MainPanelId; readonly label: string; readonly order: number }
 
-const primaryPanels = new Map<string, number>([['plugins', 0], ['schedules', 1], ['dsh-model-picker', 2]]);
+const primaryPanels = new Map<string, number>([['plugins', 0], ['schedules', 1], ['dsh-model-picker', 2], ['dsh-workbench:servers', 3]]);
 
 /** Follow public navigation registrations, including locale and plugin changes. */
 export function panelSource(ctx: Context): HostObservable<readonly PanelEntry[]> {
