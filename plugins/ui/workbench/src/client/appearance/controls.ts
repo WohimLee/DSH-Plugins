@@ -48,20 +48,62 @@ html[data-dsh-workbench] [data-window-drag]:has([data-workbench-brand]) { height
 .wb-session-search :is(p, small) { color: var(--dsw-alias-label-secondary, #aaa); }
 .wb-session-search p { margin: 10px 12px; }
 .wb-panel-popup {
-  position: fixed; z-index: 20; inset: auto auto 16px calc(var(--dsh-workbench-rail) + 6px);
-  max-block-size: 60vh; max-inline-size: min(280px, 70vw); overflow: auto;
-  padding: 6px; border-radius: 10px; box-shadow: 0 6px 22px #0005;
-  border: 1px solid var(--dsw-alias-border-primary, #8884);
-  background: var(--dsw-specific-sidebar-fill, #252525); color: var(--dsw-alias-label-primary, #eee);
+  position: fixed; z-index: 20; inset: auto auto 16px calc(var(--dsh-workbench-rail) - 2px);
+  box-sizing: border-box; inline-size: min(228px, calc(100vw - var(--dsh-workbench-rail) - 8px));
+  max-block-size: 60vh; overflow: auto; overscroll-behavior: contain;
+  padding: 4px 5px; border-radius: 16px; box-shadow: 0 6px 20px #0003;
+  border: 1px solid var(--wb-frame-seam, var(--dsw-alias-border-l3));
+  background: var(--wb-summary-fill, var(--dsw-specific-sidebar-fill, #2b2c2e));
+  color: var(--dsw-alias-label-primary, #eee);
+  font: 400 13px/19px var(--wb-nav-font, system-ui, sans-serif);
+}
+html[data-dsh-workbench] .wb-panel-menu > .dsh-workbench-button[aria-expanded="true"] {
+  background: var(--wb-selection, var(--dsw-alias-background-active, #8883));
+  color: var(--dsw-alias-label-primary, #eee);
+}
+.wb-panel-menu-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 28px;
+  min-block-size: 29px; border-radius: 7px;
+}
+.wb-panel-menu-row:has(> .wb-panel-entry[aria-current="page"]) {
+  background: var(--dsw-alias-background-active, #8883);
+}
+.wb-panel-menu-row:is(:hover, :has(> button:focus-visible)) {
+  background: var(--dsw-alias-background-hover, #8882);
+}
+.wb-panel-menu-row > button {
+  appearance: none; box-sizing: border-box; min-inline-size: 0; min-block-size: 29px;
+  padding: 0; border: 0; border-radius: 6px; background: transparent;
+  color: inherit; font: inherit; cursor: pointer; -webkit-app-region: no-drag;
+}
+.wb-panel-menu-row > button:focus-visible {
+  outline: 2px solid var(--dsw-alias-accent-primary, #4c95f6); outline-offset: -2px;
+}
+.wb-panel-menu-row > .wb-panel-entry {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center;
+  padding-inline: 7px 3px; column-gap: 7px; text-align: start;
+}
+.wb-panel-icon {
+  display: grid; place-items: center; inline-size: 16px; block-size: 16px;
+  color: var(--dsw-alias-label-primary, #eee);
+}
+.wb-panel-icon > svg { display: block; inline-size: 100%; block-size: 100%; }
+.wb-panel-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wb-panel-menu-row > .wb-panel-pin {
+  display: grid; place-items: center;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #aaa));
+}
+.wb-panel-menu-row > .wb-panel-pin:is(:hover, :focus-visible) { color: var(--dsw-alias-label-primary, #eee); }
+@media (hover: hover) and (pointer: fine) {
+  .wb-panel-menu-row:not(:hover, :has(> button:focus-visible)) > .wb-panel-pin[aria-pressed="false"] {
+    opacity: 0;
+  }
 }
 @media (min-width: 824px) {
   /* SidebarRoot at the pinned host version puts the global navigation first in this scrollport. */
   html[data-dsh-workbench] [data-slot="root"] > div:not([data-sidebar-drawer]) [data-sidebar-scrollport] > nav:first-child { display: none; }
 }
 
-.wb-panel-menu-row { display: flex; gap: 4px; }
-.wb-panel-menu-row + .wb-panel-menu-row { margin-block-start: 4px; }
-.wb-panel-menu-row button:first-child { flex: 1; text-align: start; }
 .wb-header-controls { display: flex; align-items: center; gap: 4px; position: relative; }
 .wb-header-controls > .wb-control, .wb-share > .wb-control { display: inline-grid; place-items: center; background: transparent; }
 .wb-header-controls > .wb-control:hover, .wb-header-controls > .wb-control[aria-expanded="true"] {

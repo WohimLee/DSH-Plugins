@@ -163,10 +163,6 @@ html[data-dsh-workbench] .wb-panel-divider {
 html[data-dsh-workbench] .dsh-workbench-rail:has(.wb-panel-popup) { z-index: 3; }
 html[data-dsh-workbench] .wb-panel-menu { flex: none; }
 html[data-dsh-workbench] .wb-panel-menu > button:disabled { opacity: .45; cursor: default; }
-html[data-dsh-workbench] .wb-panel-popup { box-sizing: border-box; overscroll-behavior: contain; }
-html[data-dsh-workbench] .wb-panel-menu-row > button:first-child { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
-html[data-dsh-workbench] .wb-panel-menu-row > button:first-child > span:last-child { overflow-wrap: anywhere; }
-html[data-dsh-workbench] .wb-panel-menu-row svg { flex: none; }
 html[data-dsh-workbench] [data-workbench-brand] { font: 600 20px/1.4 system-ui, sans-serif; letter-spacing: .01em; }
 html[data-dsh-workbench] [data-window-drag]:has(> .wb-source-picker) > :has([data-source-picker]) {
   flex: none; order: -2; pointer-events: none;

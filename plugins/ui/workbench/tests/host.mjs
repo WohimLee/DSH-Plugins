@@ -12,6 +12,7 @@ import { assertNativeQuestionReply, checkQuestionReplies } from './helpers/quest
 import { checkFilePreview } from './helpers/file-preview.mjs';
 import { checkTurnError } from './helpers/turn-error.mjs';
 import { verifyChatWidthControls } from './helpers/chat-width.mjs';
+import { checkPanelMenu } from './helpers/panel-menu.mjs';
 
 const directory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(directory, '../../..');
@@ -239,6 +240,9 @@ try {
   if (realForgeOnly) {
     await checkRealForgeLargeDiff();
     assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--panel-menu-only')) {
+    await checkPanelMenu(page);
+    assert.deepEqual(errors, []);
   } else await checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPaths });
 } catch (error) {
   if (page) console.error((await page.locator('body').innerText().catch(() => '')).slice(0, 5000));
@@ -258,6 +262,7 @@ try {
 
 async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPaths }) {
   await checkWindowDrag(page);
+  await checkPanelMenu(page);
   assert.equal(await page.locator('[data-workbench-brand]').textContent(), 'DSH');
   const tree = page.locator('[data-workbench-tree]');
   const recents = tree.locator('[data-row-key="section:projects"]');

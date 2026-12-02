@@ -59,10 +59,10 @@ export function ActivityBar({ usePanels, usePanelInfo, selectPanel, openPluginsL
   const selected = usePanelInfo(info => info.activePanelId);
   const plugins = selected === 'plugins' && panels.find(panel => panel.id === 'plugins');
   const scheduled = selected === 'schedules';
-  const panelIcon = (id: MainPanelId) => id === 'plugins' ? <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" aria-hidden="true">
+  const panelIcon = (id: MainPanelId, size = 19) => id === 'plugins' ? <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" aria-hidden="true">
     <rect x="3" y="8" width="6" height="6" rx="1" /><rect x="14" y="3" width="6" height="6" rx="1" />
     <rect x="3" y="16" width="6" height="6" rx="1" /><rect x="11" y="13" width="6" height="6" rx="1" />
-  </svg> : renderFactorySlot('sidebar.panel.icon', { id, size: 19, active: selected === id }, {
+  </svg> : renderFactorySlot('sidebar.panel.icon', { id, size, active: selected === id }, {
     fallback: <span aria-hidden="true">◇</span>,
   });
   const panelButton = ({ id, label }: PanelEntry) => <button key={id} type="button" className="dsh-workbench-button"
@@ -77,7 +77,7 @@ export function ActivityBar({ usePanels, usePanelInfo, selectPanel, openPluginsL
       <button type="button" className="dsh-workbench-button" aria-label={t('conversation')} title={t('conversation')}
         aria-current={selected === null ? 'page' : undefined} onClick={() => selectPanel(null)}><HomeIcon /></button>
       {fixedPanelIds.flatMap(id => panels.filter(panel => panel.id === id)).map(panelButton)}
-      <PanelMenu panels={optionalPanels} selected={selected} pinned={pinned} panelIcon={panelIcon} selectPanel={selectPanel}
+      <PanelMenu panels={optionalPanels} selected={selected} pinned={pinned} panelIcon={id => panelIcon(id, 16)} selectPanel={selectPanel}
         setPinned={(id, enabled) => setPinned(current => enabled
           ? current.includes(id) ? current : [...current, id]
           : current.filter(entry => entry !== id))} t={t} />
