@@ -139,6 +139,145 @@ async function prepareRealForgeFixture() {
   assert.equal(await git('diff', '--numstat', 'origin/main', '--'),
     '8192\t0\tlarge-one.txt\n8192\t0\tlarge-two.txt\n2\t1\tworkbench-fixture.md\n');
 }
+const goalSelector = '.wb-status-goal[data-goal-phase]';
+const goalMark = (row, phase) => row.locator(`${goalSelector}[data-goal-phase="${phase}"]`)
+  .and(row.getByRole('img', { name: `Goal ${phase}`, exact: true }));
+const tailSlot = (row, name) => row.locator(`.wb-session-tail > [data-wb-tail-slot="${name}"]`);
+const actionBoxes = async row => {
+  const menu = row.getByRole('button', { name: 'Session menu', exact: true });
+  const pin = row.getByRole('button', { name: 'Pin Chat', exact: true });
+  await menu.waitFor();
+  await pin.waitFor();
+  return [await menu.boundingBox(), await pin.boundingBox()];
+};
+const isPainted = async locator => {
+  if (!await locator.isVisible()) return false;
+  return locator.evaluate(element => element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+};
+async function assertGoalLayout(row, phase, signal) {
+  const mark = goalMark(row, phase);
+  await mark.waitFor({ timeout: 8000 });
+  assert.equal(await isPainted(mark), true, `Goal ${phase} is painted outside row operation mode`);
+  assert.equal(await row.locator(goalSelector).count(), 1, 'exactly one current Goal phase belongs to the row');
+  const box = await mark.boundingBox();
+  assert.deepEqual([box.width, box.height], [14, 14], `Goal ${phase} is 14×14 CSS px`);
+  const expected = signal ? await signal.boundingBox() : await tailSlot(row, 'primary').boundingBox();
+  assert.ok(expected, 'the comparison status or slot is visible');
+  assert.ok(Math.abs(centerY(box) - centerY(expected)) <= 0.5, `Goal ${phase} and the main slot are vertically aligned`);
+  if (signal) {
+    assert.ok(await isPainted(signal), 'the primary signal remains painted beside Goal');
+    assert.ok(box.x + box.width <= expected.x + 0.5, `Goal ${phase} occupies an independent slot to the left of the primary signal`);
+  } else assertSameColumn(box, expected, `Goal ${phase} alone occupies the primary slot`);
+  return mark;
+}
+async function assertGoalYieldsToActions(row, phase, signal, baseline, surface) {
+  const mark = await assertGoalLayout(row, phase, signal);
+  const bounds = await mark.boundingBox();
+  const checkActions = async state => {
+    const label = `${surface}/${state}`;
+    assert.equal(await isPainted(row.locator(goalSelector)), false, `${label}: Goal yields to row actions`);
+    if (signal) assert.equal(await isPainted(signal), false, `${label}: primary status yields to row actions`);
+    for (const [i, box] of (await actionBoxes(row)).entries()) {
+      assertSameColumn(box, baseline[i], `${label}: action ${i} stays in its ordinary slot`);
+      assert.deepEqual([box.width, box.height], [baseline[i].width, baseline[i].height], `${label}: action hitbox is preserved`);
+    }
+  };
+  const checkRestored = async () => {
+    const restored = await assertGoalLayout(row, phase, signal);
+    assertSameColumn(await restored.boundingBox(), bounds, `${surface}: Goal returns to its original slot`);
+  };
+  await row.hover();
+  await checkActions('hover');
+  await saveFolderScreenshot(row, `goal-${surface}-hover`);
+  await page.mouse.move(900, 200);
+  await checkRestored();
+  const title = row.locator('.wb-tree-label');
+  await title.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await title.evaluate(el => el.matches(':focus-visible')), 'keyboard focus reached the session title');
+  await checkActions('focus-visible');
+  await saveFolderScreenshot(row, `goal-${surface}-focus`);
+  await title.blur();
+  await checkRestored();
+}
+
+async function checkGoalStatusOnly({ unreadOnly = false } = {}) {
+  const tree = page.locator('[data-workbench-tree]');
+  const beta = tree.locator('[data-row-key="session:workbench-test-beta"]');
+  await tree.waitFor();
+  if (!await beta.isVisible()) {
+    const workspace = tree.getByRole('button', { name: 'workspace', exact: true });
+    if (await workspace.getAttribute('aria-expanded') === 'false') await workspace.click();
+    if (!await beta.isVisible()) await tree.getByRole('button', { name: 'Show more', exact: true }).click();
+  }
+  if (unreadOnly) {
+    await beta.getByRole('button', { name: 'Workbench beta', exact: true }).click();
+    await setSubagentFixture('pause-goal');
+    await page.locator('[data-goal-bar]').getByText('Paused Goal', { exact: true }).waitFor();
+    await tree.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
+    const bellUnread = page.getByRole('button', { name: 'View activity' }).locator('.wb-status-unread');
+    await bellUnread.waitFor({ state: 'detached' });
+    await beta.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Mark as unread', exact: true }).click();
+    await page.mouse.move(900, 200);
+    await bellUnread.waitFor();
+    try {
+      await beta.getByRole('img', { name: 'Unread', exact: true }).waitFor({ timeout: 8000 });
+    } catch (cause) {
+      throw new Error('Manual unread lights the bell but must also paint the blue dot on the paused Goal row', { cause });
+    }
+    console.log('PASS manual unread lights both the bell and the paused Goal row.');
+    return;
+  }
+  await beta.hover();
+  const baseline = await actionBoxes(beta);
+  await page.mouse.move(900, 200);
+  const marks = beta.locator(goalSelector);
+  const unread = beta.getByRole('img', { name: 'Unread', exact: true });
+  assert.equal(await marks.count(), 0, 'an absent Goal has no row glyph');
+  await setSubagentFixture('pause-goal');
+  try {
+    await goalMark(beta, 'paused').waitFor({ timeout: 8000 });
+  } catch (cause) {
+    throw new Error('A paused Goal must render an accessible paused status in the project row', { cause });
+  }
+  await assertGoalYieldsToActions(beta, 'paused', undefined, baseline, 'project-paused-alone');
+  await beta.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as unread', exact: true }).click();
+  await page.mouse.move(900, 200);
+  await unread.waitFor();
+  await assertGoalLayout(beta, 'paused', unread);
+  await setSubagentFixture('complete-goal');
+  await assertGoalLayout(beta, 'complete', unread);
+  await beta.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as read', exact: true }).click();
+  await page.mouse.move(900, 200);
+  await unread.waitFor({ state: 'detached' });
+  await assertGoalLayout(beta, 'complete');
+  await setSubagentFixture('clear-goal');
+  await marks.waitFor({ state: 'detached' });
+
+  await beta.getByRole('button', { name: 'Workbench beta', exact: true }).click();
+  await page.mouse.move(900, 200);
+  const dock = page.locator('[data-goal-bar]');
+  await setSubagentFixture('start-goal');
+  await dock.getByText('Keep the Workbench fixture goal unfinished', { exact: true }).waitFor();
+  assert.equal(await marks.count(), 0, 'an active Goal is confirmed in the native dock but not shown as a row glyph');
+  await setSubagentFixture('block-goal');
+  try {
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.locator('body[data-ds-dark-theme]').waitFor({ state: theme === 'dark' ? 'attached' : 'detached' });
+      await assertGoalLayout(beta, 'blocked');
+      await saveFolderScreenshot(beta, `goal-project-blocked-${theme}`);
+    }
+  } finally {
+    await page.emulateMedia({ colorScheme: 'dark' });
+  }
+  console.log('PASS paused, blocked, complete, active and absent Goal phases; manual unread and fixed pointer/keyboard action slots.');
+}
+
 async function checkRealForgeLargeDiff() {
   const summary = page.locator('[data-workbench-summary]');
   await page.locator('[data-row-key="session:workbench-test-beta"]').click();
@@ -242,6 +381,9 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.argv.includes('--panel-menu-only')) {
     await checkPanelMenu(page);
+    assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--goal-status-only') || process.argv.includes('--goal-unread-only')) {
+    await checkGoalStatusOnly({ unreadOnly: process.argv.includes('--goal-unread-only') });
     assert.deepEqual(errors, []);
   } else await checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPaths });
 } catch (error) {
@@ -451,19 +593,11 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   assert.equal(scheduledIcon.width, 14);
   assert.ok(scheduledIcon.x >= scheduledTitle.x + scheduledTitle.width);
   if (process.env.DSH_TEST_ARTIFACTS) await alpha.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'session-clock-after.png') });
-  const actionBoxes = async row => {
-    const menu = row.getByRole('button', { name: 'Session menu', exact: true });
-    const pin = row.getByRole('button', { name: 'Pin Chat', exact: true });
-    await menu.waitFor();
-    await pin.waitFor();
-    return [await menu.boundingBox(), await pin.boundingBox()];
-  };
   await alpha.hover();
   const scheduledActions = await actionBoxes(alpha);
   if (process.env.DSH_TEST_ARTIFACTS) await alpha.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'session-clock-hover.png') });
   assert.equal(await scheduledMark(alpha).isVisible(), false, 'hover hides the scheduled clock');
   const alphaBox = await alpha.boundingBox();
-  const tailSlot = (row, name) => row.locator(`.wb-session-tail > [data-wb-tail-slot="${name}"]`);
   const hoveredPin = scheduledActions[1];
   assertSameColumn(scheduledIcon, hoveredPin, 'resting clock and hover pin');
   assertSameColumn(hoveredPin, await tailSlot(alpha, 'primary').boundingBox(), 'pin occupies primary slot');
@@ -1490,13 +1624,13 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await beta.hover();
   const [runningMenu, runningPin] = await actionBoxes(beta);
   await saveFolderScreenshot(beta, 'running-session-hover');
-  const ringOpacity = () => spinner.evaluate(element => getComputedStyle(element).opacity);
-  assert.equal(await ringOpacity(), '0', 'hover hides the running ring while preserving its accessible status');
+  const ringPainted = () => isPainted(spinner);
+  assert.equal(await ringPainted(), false, 'hover hides the running ring');
   assertSameColumn(runningMenu, ordinaryActions[0], 'running menu stays in the ordinary column');
   assertSameColumn(runningPin, ordinaryActions[1], 'running pin stays to the right of the menu');
   assert.equal(await titleColumnWidth(beta), betaTitleWidth, 'hover does not move the action tracks');
   await page.mouse.move(900, 200);
-  assert.equal(await ringOpacity(), '1', 'leaving a running row restores the ring');
+  assert.equal(await ringPainted(), true, 'leaving a running row restores the ring');
   assertSameColumn(await spinner.boundingBox(), runningBox, 'the restored ring keeps its resting column');
   assert.deepEqual(await spinner.evaluate(element => {
     const style = getComputedStyle(element);
@@ -1507,22 +1641,33 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await page.keyboard.press('Tab');
   const betaMenu = beta.getByRole('button', { name: 'Session menu', exact: true });
   assert.ok(await betaMenu.evaluate(btn => btn === document.activeElement), 'keyboard can reach the menu of a running row');
-  assert.equal(await ringOpacity(), '0', 'keyboard reveals the same two controls without the ring');
+  assert.equal(await ringPainted(), false, 'keyboard reveals the same two controls without the ring');
   await page.keyboard.press('Tab');
   const betaPin = beta.getByRole('button', { name: 'Pin Chat', exact: true });
   assert.ok(await betaPin.evaluate(btn => btn === document.activeElement), 'focus advances from menu to pin');
   await betaPin.evaluate(btn => btn.blur());
-  assert.equal(await ringOpacity(), '1', 'leaving the row with the keyboard restores the ring');
+  assert.equal(await ringPainted(), true, 'leaving the row with the keyboard restores the ring');
   await beta.hover();
   await betaPin.click();
   const betaUnpin = beta.getByRole('button', { name: 'Unpin Chat', exact: true });
   await betaUnpin.waitFor();
   await betaUnpin.blur();
   await page.mouse.move(900, 200);
-  assert.equal(await ringOpacity(), '1');
+  assert.equal(await ringPainted(), true);
   assertSameColumn(await spinner.boundingBox(), await tailSlot(beta, 'auxiliary').boundingBox(), 'pinned running ring at rest');
+  await setSubagentFixture('pause-goal');
+  await assertGoalLayout(beta, 'paused', spinner);
+  assertSameColumn(await betaUnpin.boundingBox(), ordinaryActions[1], 'visibility of Goal and running does not move the persistent pin');
+  await recordMessage('running-fixture', 'idle');
+  await spinner.waitFor({ state: 'detached' });
+  await scheduledMark(beta).waitFor();
+  await assertGoalLayout(beta, 'paused', scheduledMark(beta));
+  assertSameColumn(await scheduledMark(beta).boundingBox(), await tailSlot(beta, 'menu').boundingBox(), 'pinned timer retains its existing slot beside Goal');
+  assertSameColumn(await betaUnpin.boundingBox(), ordinaryActions[1], 'visibility of Goal and timer does not move the persistent pin');
+  await recordMessage('running-fixture', 'running');
+  await spinner.waitFor();
   await beta.hover();
-  assert.equal(await ringOpacity(), '0');
+  assert.equal(await ringPainted(), false);
   assertSameColumn(await betaUnpin.boundingBox(), ordinaryActions[1], 'solid pin stays in primary on hover');
   await betaUnpin.click();
   await betaPin.waitFor();
@@ -1535,12 +1680,19 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
     const [touchMenu, touchPin] = await actionBoxes(beta);
     assertSameColumn(touchPin, await tailSlot(beta, 'auxiliary').boundingBox(), 'touch pin has room next to running status');
     assert.ok(centerX(touchPin) < centerX(touchMenu) && centerX(touchMenu) < centerX(await spinner.boundingBox()));
-    assert.equal(await ringOpacity(), '1', 'touch preserves visible running status and actions');
-    assert.ok((await titleBounds(beta)).x + (await titleBounds(beta)).width <= touchPin.x, 'touch title stops before the first action');
+    assert.equal(await ringPainted(), true, 'touch preserves visible running status and actions');
+    const touchGoal = await assertGoalLayout(beta, 'paused', spinner);
+    const touchGoalBox = await touchGoal.boundingBox();
+    assertSameColumn(touchGoalBox, await tailSlot(beta, 'touch').boundingBox(), 'touch Goal owns its independent slot');
+    assert.ok(touchGoalBox.x + touchGoalBox.width <= touchPin.x, 'touch Goal does not overlap the pin hitbox');
+    const touchTitle = await titleBounds(beta);
+    assert.ok(touchTitle.x + touchTitle.width <= touchGoalBox.x, 'touch title stops before the first visible element');
   } finally {
     await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await touch.detach();
   }
+  await setSubagentFixture('clear-goal');
+  await beta.locator(goalSelector).waitFor({ state: 'detached' });
   await bell.click();
   const activityBeta = activity.getByRole('button', { name: /Workbench beta/ });
   const activitySpinner = activityBeta.getByRole('img', { name: 'Running', exact: true });
@@ -1581,7 +1733,7 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   async function assertPending(row, kind) {
     const mark = pendingMark(row, kind);
     await mark.waitFor({ timeout: 8000 });
-    assert.equal((await mark.innerText()).trim(), nativeInteraction[kind].label);
+    assert.equal((await mark.innerText()).trim(), 'Needs input', `${kind}: the visible row label is unified`);
     assert.equal(await mark.evaluate(el => el.tabIndex < 0 && !el.matches('a, button, [role="button"]')), true,
       'pending status is not an independent action or tab stop');
     assert.equal(await row.locator('.wb-status-running, .wb-status-unread, .wb-status-scheduled').count(), 0,
@@ -1607,7 +1759,7 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
     return 60 * (4 + (r - g) / (b - r));
   };
   async function exercisePendingInteraction(row, sessionTitle, kind, {
-    openFromActivity = false, unread, surface = 'project',
+    openFromActivity = false, unread, surface = 'project', goalPhase,
   } = {}) {
     const id = (await row.getAttribute('data-row-key')).slice('session:'.length);
     const rowTitle = row.getByRole('button', { name: sessionTitle, exact: true });
@@ -1621,40 +1773,43 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
     await page.mouse.move(900, 200);
     await recordMessage('pending-interaction-fixture', `${kind}:${id}`);
     const mark = await assertPending(row, kind);
-    assert.equal(await rowTitle.getAttribute('aria-description'), nativeInteraction[kind].label);
+    const assertPendingDescription = async title => assert.ok((await title.getAttribute('aria-description'))?.includes(nativeInteraction[kind].label),
+      `${kind}: the accessible description still distinguishes the native interaction`);
+    await assertPendingDescription(rowTitle);
+    if (goalPhase) await assertGoalYieldsToActions(row, goalPhase, mark, baselineActions, `${surface}-pending`);
     assert.equal(await tree.evaluate(el => el.scrollWidth), await tree.evaluate(el => el.clientWidth),
       'pending status does not introduce a horizontal scrollbar');
     await card.waitFor({ state: 'hidden' });
-    const assertQuestionVisible = async (badge, state) => {
+    const assertPendingVisible = async (badge, state) => {
       await badge.waitFor();
-      assert.equal(await badge.evaluate(el => getComputedStyle(el).opacity), '1', `${state}: Needs input is visible`);
+      assert.equal(await isPainted(badge), true, `${state}: Needs input is visible`);
     };
-    const restingQuestion = kind === 'question' ? await mark.boundingBox() : undefined;
-    if (kind === 'question') {
-      try {
-        for (const theme of questionThemes) {
-          await setQuestionTheme(theme);
-          await assertQuestionVisible(mark, `${surface}/${theme}`);
-          const { text: foreground, fill, surface: background } = await mark.evaluate(questionPalette);
+    const restingPending = await mark.boundingBox();
+    try {
+      for (const theme of questionThemes) {
+        await setQuestionTheme(theme);
+        await assertPendingVisible(mark, `${surface}/${theme}`);
+        const { text: foreground, fill, surface: background } = await mark.evaluate(questionPalette);
+        if (unread) {
           const unreadHue = blueHue(unread[theme]);
           if (theme === 'dark') assert.deepEqual(foreground, unread[theme], `${surface}: dark Needs input matches the unread dot`);
           for (const [part, color] of [['fill', fill], ['text', foreground]]) {
             assert.ok(Math.abs(blueHue(color) - unreadHue) <= 6,
               `${surface}/${theme}: Needs input ${part} uses the unread blue hue`);
           }
-          const contrast = questionContrast(foreground, background);
-          assert.ok(contrast >= 4.5,
-            `${surface}/${theme}: Needs input has ${contrast.toFixed(2)}:1 text contrast on its rendered background`);
-          await saveFolderScreenshot(row, `pending-question-${surface}-${theme}`);
         }
-      } finally {
-        await setQuestionTheme('dark');
+        const contrast = questionContrast(foreground, background);
+        assert.ok(contrast >= 4.5,
+          `${surface}/${theme}: Needs input has ${contrast.toFixed(2)}:1 text contrast on its rendered background`);
+        await saveFolderScreenshot(row, `pending-${kind}-${surface}-${theme}`);
       }
+    } finally {
+      await setQuestionTheme('dark');
     }
-    const assertQuestionRestored = async state => {
-      await assertQuestionVisible(mark, state);
+    const assertPendingRestored = async state => {
+      await assertPendingVisible(mark, state);
       const { width, height, x } = await mark.boundingBox();
-      assert.deepEqual({ width, height, x }, { width: restingQuestion.width, height: restingQuestion.height, x: restingQuestion.x },
+      assert.deepEqual({ width, height, x }, { width: restingPending.width, height: restingPending.height, x: restingPending.x },
         `${state}: Needs input returns to the same slot and size`);
     };
     const assertActions = async state => {
@@ -1663,84 +1818,50 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
         assertSameColumn(actual, expected, `${kind} ${label} action`);
         assert.deepEqual([actual.width, actual.height], [expected.width, expected.height], `${kind} ${label} hitbox`);
       }
-      if (kind === 'question') {
-        assert.ok(!await mark.isVisible() || await mark.evaluate(el => getComputedStyle(el).opacity === '0'),
-          `${surface}/${state}: Needs input yields to the row actions`);
-        assert.equal(await rowTitle.getAttribute('aria-description'), nativeInteraction.question.label,
-          'concealing the badge does not remove the accessible status');
-        const titleBox = await titleBounds(row);
-        assert.ok(titleBox.x + titleBox.width <= menu.x && menu.x + menu.width <= pin.x,
-          'title, menu and pin do not overlap');
-      } else {
-        const capsule = await mark.boundingBox();
-        assert.equal(await mark.evaluate(el => getComputedStyle(el).opacity), '1');
-        assert.ok(capsule.x + capsule.width <= menu.x && menu.x + menu.width <= pin.x,
-          'the pending label stays visible to the left of the menu and pin without overlapping');
-        const titleBox = await titleBounds(row);
-        assert.ok(titleBox.x + titleBox.width <= capsule.x, 'the title does not cover the pending label');
-      }
+      assert.equal(await isPainted(mark), false, `${surface}/${state}: Needs input yields to the row actions`);
+      await assertPendingDescription(rowTitle);
+      const titleBox = await titleBounds(row);
+      assert.ok(titleBox.x + titleBox.width <= menu.x && menu.x + menu.width <= pin.x,
+        'title, menu and pin do not overlap');
     };
     await row.hover();
     await assertActions('hover');
     await saveFolderScreenshot(row, kind === 'question' ? `pending-question-${surface}-hover` : `pending-${kind}-hover`);
-    if (kind === 'question') {
-      await page.mouse.move(900, 200);
-      await assertQuestionRestored(`${surface}/pointer left`);
-      await row.hover();
-    }
-    if (kind === 'approval') {
-      await page.emulateMedia({ colorScheme: 'light' });
-      try {
-        const contrast = await mark.evaluate(el => {
-          const style = getComputedStyle(el);
-          const luminance = color => color.match(/\d+/g).slice(0, 3).map(Number).map(channel => {
-            const value = channel / 255;
-            return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-          }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
-          const colors = [style.color, style.backgroundColor].map(luminance).sort((a, b) => b - a);
-          return (colors[0] + 0.05) / (colors[1] + 0.05);
-        });
-        assert.ok(contrast >= 4.5, `light-theme status text contrast is ${contrast.toFixed(2)}:1`);
-        await saveFolderScreenshot(row, 'pending-approval-light');
-      } finally {
-        await page.emulateMedia({ colorScheme: 'dark' });
-      }
-    }
+    await page.mouse.move(900, 200);
+    await assertPendingRestored(`${surface}/pointer left`);
+    await row.hover();
     await rowPin.click({ trial: true });
     await rowMenu.click();
     await page.getByRole('menu', { name: 'Session menu', exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await page.mouse.move(900, 200);
     await rowTitle.focus();
-    if (kind === 'question') {
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Shift+Tab');
-      assert.ok(await rowTitle.evaluate(el => el.matches(':focus-visible')), 'keyboard focus returns to the row title');
-      await assertActions('title focus');
-    }
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await rowTitle.evaluate(el => el.matches(':focus-visible')), 'keyboard focus returns to the row title');
+    await assertActions('title focus');
     await page.keyboard.press('Tab');
     assert.ok(await rowMenu.evaluate(el => el === document.activeElement), 'Tab advances from title to menu');
     await page.keyboard.press('Tab');
     assert.ok(await rowPin.evaluate(el => el === document.activeElement), 'Tab advances from menu to pin');
     await assertActions('action focus');
     await rowPin.blur();
-    if (kind === 'question') await assertQuestionRestored(`${surface}/focus left`);
+    await assertPendingRestored(`${surface}/focus left`);
 
     await bell.click();
     const activityMark = await assertPending(activityRow, kind);
-    assert.equal(await activityRow.getAttribute('aria-description'), nativeInteraction[kind].label);
+    await assertPendingDescription(activityRow);
     await activityRow.hover();
-    assert.equal(await activityMark.evaluate(el => getComputedStyle(el).opacity), '1');
-    if (kind === 'question') {
-      await assertQuestionVisible(activityMark, 'activity/hover');
-      await page.mouse.move(900, 200);
-      await activityRow.focus();
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Shift+Tab');
-      assert.ok(await activityRow.evaluate(el => el.matches(':focus-visible')), 'activity row has keyboard focus');
-      await assertQuestionVisible(activityMark, 'activity/focus');
-      await activityRow.blur();
-    }
+    await assertPendingVisible(activityMark, 'activity/hover');
+    if (goalPhase) await assertGoalLayout(activityRow, goalPhase, activityMark);
+    await page.mouse.move(900, 200);
+    await activityRow.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await activityRow.evaluate(el => el.matches(':focus-visible')), 'activity row has keyboard focus');
+    await assertPendingVisible(activityMark, 'activity/focus');
+    if (goalPhase) await assertGoalLayout(activityRow, goalPhase, activityMark);
+    await activityRow.blur();
     assert.equal(await activityRow.locator('.wb-tree-action, .wb-session-tail button').count(), 0,
       'activity has no row-end actions');
     await saveFolderScreenshot(activityRow, `pending-${kind}-activity`);
@@ -1882,7 +2003,10 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   const betaUnreadColors = await unreadColors(beta);
   await recordMessage('running-fixture', 'running');
   await spinner.waitFor();
-  await exercisePendingInteraction(beta, 'Workbench beta', 'question', { unread: betaUnreadColors });
+  await setSubagentFixture('pause-goal');
+  await exercisePendingInteraction(beta, 'Workbench beta', 'question', { unread: betaUnreadColors, goalPhase: 'paused' });
+  await setSubagentFixture('clear-goal');
+  await beta.locator(goalSelector).waitFor({ state: 'detached' });
   await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
   await spinner.waitFor();
   await recordMessage('running-fixture', 'idle');
@@ -2688,32 +2812,41 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await page.mouse.move(900, 200);
   await bellUnread.waitFor();
   await spinner.waitFor();
-  assert.equal(await betaUnread.count(), 0, 'the running ring wins the parent row tail, not the bell');
+  assert.equal(await betaUnread.count(), 0, 'the running ring wins the primary row slot, not the bell');
   assertSameColumn(await spinner.boundingBox(), betaClock, 'child-driven running ring and idle clock');
+  await assertGoalYieldsToActions(beta, 'paused', spinner, ordinaryActions, 'project-running');
+  await saveFolderScreenshot(beta, 'goal-project-paused-running');
   await bell.click();
   await activitySpinner.waitFor();
   assert.equal(await activityBeta.getByRole('img', { name: 'Unread', exact: true }).count(), 0);
   assert.ok(await bellUnread.isVisible(), 'opening Activity does not read the running session');
   assertSameColumn(await activitySpinner.boundingBox(), await tailSlot(activityBeta, 'primary').boundingBox(),
     'the child-driven ring occupies the Activity primary slot');
+  await activityBeta.hover();
+  await assertGoalLayout(activityBeta, 'paused', activitySpinner);
+  await saveFolderScreenshot(activityBeta, 'goal-activity-paused-running');
   await bell.click();
   await spinner.waitFor();
   const settled = await setSubagentFixture('done');
   assert.deepEqual({ parent: settled.parent, child: settled.child }, { parent: 'idle', child: 'idle' });
   await spinner.waitFor({ state: 'detached' });
   assert.ok(await pausedGoal.isVisible(), 'child completion leaves the goal paused and unfinished');
-  assert.ok(await bellUnread.isVisible(), 'child completion does not clear unread');
-  assert.equal(await betaUnread.count(), 0, 'an unfinished goal suppresses the idle row blue dot, not the bell');
+  assert.ok(await bellUnread.isVisible(), 'child completion does not clear manual unread');
+  await betaUnread.waitFor();
+  await assertGoalLayout(beta, 'paused', betaUnread);
   await setSubagentFixture('complete-goal');
   await pausedGoal.waitFor({ state: 'detached' });
-  await betaUnread.waitFor();
-  assert.ok(await bellUnread.isVisible(), 'the persisted goal completion restores the row blue dot without clearing unread');
-  await setSubagentFixture('clear-goal');
-  await goalBar.waitFor({ state: 'detached' });
+  await assertGoalLayout(beta, 'complete', betaUnread);
+  assert.ok(await bellUnread.isVisible(), 'completing Goal does not acknowledge the existing manual unread');
   await beta.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Mark as read' }).click();
+  await page.mouse.move(900, 200);
   await bellUnread.waitFor({ state: 'detached' });
   await betaUnread.waitFor({ state: 'detached' });
+  await assertGoalLayout(beta, 'complete');
+  await setSubagentFixture('clear-goal');
+  await goalBar.waitFor({ state: 'detached' });
+  await beta.locator(goalSelector).waitFor({ state: 'detached' });
   await assertSummaryClosed('subagent completion must not reopen a closed dock');
 
   // Independently exercise native completion unread, with no Mark as unread action.
@@ -2728,14 +2861,18 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await recordMessage('running-fixture', 'idle');
   await spinner.waitFor({ state: 'detached' });
   await bellUnread.waitFor();
-  assert.equal(await betaUnread.count(), 0, 'native completion lights only the bell while Beta has a paused goal');
-  await setSubagentFixture('complete-goal');
   await betaUnread.waitFor();
-  assert.ok(await bellUnread.isVisible(), 'the background goal update restores the row dot without acknowledging completion');
-  await setSubagentFixture('clear-goal');
+  await assertGoalLayout(beta, 'paused', betaUnread);
+  await setSubagentFixture('complete-goal');
+  await assertGoalLayout(beta, 'complete', betaUnread);
+  assert.ok(await bellUnread.isVisible(), 'the background Goal update does not read the completed turn');
   await openSummarySession(beta, 'Workbench beta', 'workbench-test-beta');
+  await page.mouse.move(900, 200);
   await bellUnread.waitFor({ state: 'detached' });
   await betaUnread.waitFor({ state: 'detached' });
+  await assertGoalLayout(beta, 'complete');
+  await setSubagentFixture('clear-goal');
+  await beta.locator(goalSelector).waitFor({ state: 'detached' });
   await summaryButton.click();
   await dockedSummary.waitFor();
   await summaryAgent.getByText('Done', { exact: true }).waitFor();
@@ -3003,7 +3140,8 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await recordMessage('running-fixture', 'idle');
   await spinner.waitFor({ state: 'detached' });
   await bellUnread.waitFor();
-  assert.equal(await betaUnread.count(), 0, 'paused Beta has no completion dot before restart');
+  await betaUnread.waitFor();
+  await assertGoalLayout(beta, 'paused', betaUnread);
   await alpha.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Mark as unread', exact: true }).click();
   await page.mouse.move(900, 200);
@@ -3021,17 +3159,21 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await page.getByRole('menuitem', { name: 'Mark as read', exact: true }).click();
   await coldControlUnread.waitFor({ state: 'detached' });
   await bellUnread.waitFor();
-  assert.equal(await betaUnread.count(), 0, 'after cold restart only the bell exposes paused Beta completion');
+  await betaUnread.waitFor();
+  await assertGoalLayout(beta, 'paused', betaUnread);
   // The restarted probe must recover a paused Goal from disk and complete it without opening Beta.
   await setSubagentFixture('complete-goal');
-  await betaUnread.waitFor();
-  assert.ok(await bellUnread.isVisible(), 'completing the persisted goal restores the dot without reading Beta');
-  await setSubagentFixture('clear-goal');
+  await assertGoalLayout(beta, 'complete', betaUnread);
+  assert.ok(await bellUnread.isVisible(), 'completing the persisted Goal leaves cold unread intact');
   await beta.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Mark as read', exact: true }).click();
+  await page.mouse.move(900, 200);
   await bellUnread.waitFor({ state: 'detached' });
   await betaUnread.waitFor({ state: 'detached' });
-  console.log('PASS cold restart preserves ordinary unread and paused Goal unread independently.');
+  await assertGoalLayout(beta, 'complete');
+  await setSubagentFixture('clear-goal');
+  await beta.locator(goalSelector).waitFor({ state: 'detached' });
+  console.log('PASS cold restart restores ordinary unread plus a paused Goal beside background unread, without opening Beta.');
   await recentsProject.waitFor();
   await searchSessions.click();
   await query.fill('Renamed child session');
@@ -3572,11 +3714,25 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await page.getByRole('menuitem', { name: 'Mark as unread', exact: true }).click();
   await page.mouse.move(900, 200);
   const recentUnreadColors = await unreadColors(recentsRow);
+  await recentsRow.hover();
+  const narrowRecentActions = await actionBoxes(recentsRow);
+  await page.mouse.move(900, 200);
+  const recentGoalStage = async stage => setSubagentFixture(`${stage}:${(await recentsRow.getAttribute('data-row-key')).slice('session:'.length)}`);
+  await recentGoalStage('start-goal');
+  await recentGoalStage('block-goal');
+  const recentUnread = recentsRow.getByRole('img', { name: 'Unread', exact: true });
+  await assertGoalYieldsToActions(recentsRow, 'blocked', recentUnread, narrowRecentActions, 'recents-unread');
+  await saveFolderScreenshot(recentsRow, 'goal-recents-blocked-unread-dark');
   await exercisePendingInteraction(recentsRow, mixedTitle, 'question', { unread: recentUnreadColors, surface: 'recents' });
   await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
   await recentClock.waitFor();
-  await exercisePendingInteraction(recentsRow, mixedTitle, 'plan-review');
+  await assertGoalLayout(recentsRow, 'blocked', recentClock);
+  await exercisePendingInteraction(recentsRow, mixedTitle, 'plan-review', { goalPhase: 'blocked', surface: 'recents' });
   await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
+  await recentGoalStage('complete-goal');
+  await assertGoalLayout(recentsRow, 'complete', recentClock);
+  await recentGoalStage('clear-goal');
+  await recentsRow.locator(goalSelector).waitFor({ state: 'detached' });
   await recentClock.waitFor();
   await assertTitleMask(clip, true);
   assert.equal(await tree.evaluate(el => el.scrollWidth), await tree.evaluate(el => el.clientWidth),

@@ -10,7 +10,7 @@ import { AgentIcon, agentCatalog } from '../lib/client/panels/Subagents.js';
 import { forgeConnectionSource, observeLocalChanges } from '../lib/client/panels/changes.js';
 import { scheduleFrequency, summaryScheduledTasks, taskNextRunAt } from '../lib/client/panels/scheduled.js';
 import { messages } from '../lib/client/messages.js';
-import { pendingLabel, visiblePendingKind } from '../lib/client/workspace/SessionTail.js';
+import { tailDescription, visiblePendingKind } from '../lib/client/workspace/SessionTail.js';
 import { createSidebarNotice, noticeFadeMs } from '../lib/client/workspace/SidebarNotice.js';
 
 test('sidebar notices restart the five-second dwell and cancel on disposal', t => {
@@ -47,16 +47,20 @@ test('sidebar notices restart the five-second dwell and cancel on disposal', t =
 
 test('pending labels use only supported host kinds and are suppressed while open', () => {
   for (const [kind, en, zh] of [
-    ['question', 'Needs input', '需要用户输入'], ['approval', 'Needs approval', '待审批'], ['plan-review', 'Review plan', '计划待审'],
+    ['question', 'Needs input', '需要处理'], ['approval', 'Needs approval', '待审批'], ['plan-review', 'Review plan', '计划待审'],
   ]) {
     const status = { running: true, pendingInteraction: { kind } };
     assert.equal(visiblePendingKind(status, false), kind);
     assert.equal(visiblePendingKind(status, true), undefined);
-    assert.equal(pendingLabel(kind, key => messages.en[key]), en);
-    assert.equal(pendingLabel(kind, key => messages.zh[key]), zh);
+    assert.equal(tailDescription(key => messages.en[key], kind, false, undefined), en);
+    assert.equal(tailDescription(key => messages.zh[key], kind, false, undefined), zh);
   }
   assert.equal(visiblePendingKind({ pendingInteraction: { kind: 'other' } }, false), undefined);
   assert.equal(visiblePendingKind(undefined, false), undefined);
+  const t = key => messages.en[key];
+  assert.equal(tailDescription(t, 'approval', true, 'blocked', true, true), 'Needs approval · Unread · Goal blocked');
+  assert.equal(tailDescription(t, undefined, true, 'complete', true), 'Running · Unread · Goal complete');
+  assert.equal(tailDescription(t, undefined, false, 'paused', false, true), 'Has an active scheduled task · Goal paused');
 });
 
 test('navigation source follows panel registration, stable order, locale changes and removal', async () => {

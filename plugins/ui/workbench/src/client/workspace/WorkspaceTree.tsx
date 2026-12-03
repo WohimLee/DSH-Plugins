@@ -1,7 +1,7 @@
-import { runningTaskSessions, taskCompletionUnread, taskGoal } from './task-status.js';
+import { goalMark, runningTaskSessions, taskGoal, type GoalMark } from './task-status.js';
 import { Glyph, type Icon } from './Glyph.js';
 import { ActivityList } from './ActivityList.js';
-import { pendingLabel, SessionTail, visiblePendingKind } from './SessionTail.js';
+import { tailDescription, SessionTail, visiblePendingKind } from './SessionTail.js';
 import type { SessionStatus } from '@deepseek-ai/dsh-client-ui-session/client';
 import { ArchivedSection } from './ArchivedSection.js';
 import { ProjectDialog } from './ProjectDialog.js';
@@ -85,9 +85,10 @@ function SessionTitle({ title }: { title: string }) {
   </span>;
 }
 
-function SessionItem({ session, status, selected, depth, pinned, busy, unread, running, scheduled, dragProps, drop, open, toggle, menu, t, useSessionAccess }: {
+function SessionItem({ session, status, selected, depth, pinned, busy, unread, running, scheduled, goal, requestGoal, dragProps, drop, open, toggle, menu, t, useSessionAccess }: {
   session: ReturnType<Context['sessions']['list']['getSnapshot']>['byId'][SessionId];
   status?: SessionStatus; selected: boolean; depth: number; pinned: boolean; busy: boolean; unread: boolean; running: boolean; scheduled: boolean;
+  goal?: GoalMark; requestGoal?: () => void;
   dragProps: React.HTMLAttributes<HTMLDivElement>; drop?: string;
   open: () => void; toggle: () => void; menu: (event: MouseEvent) => void;
   t: WorkspaceTreeProps['t']; useSessionAccess: WorkspaceTreeProps['useSessionAccess'];
@@ -97,11 +98,11 @@ function SessionItem({ session, status, selected, depth, pinned, busy, unread, r
   return <div className="wb-tree-row" data-row-key={'session:' + session.id} data-wb-kind="session" data-pending={pending || undefined}
     onContextMenu={menu} data-selected={selected || undefined} data-drop={drop} style={{ '--wb-depth': depth } as CSSProperties} {...dragProps}>
     <button type="button" className="wb-tree-label" aria-current={selected ? 'true' : undefined}
-      aria-label={session.displayTitle} aria-description={pending ? pendingLabel(pending, t) : unread ? t('unread') : undefined}
+      aria-label={session.displayTitle} aria-description={tailDescription(t, pending, unread, goal, running, scheduled)}
       title={session.displayTitle} onClick={open}>
       <SessionTitle title={session.displayTitle} />
     </button>
-    <SessionTail scheduled={scheduled} running={running} unread={unread} pending={pending} t={t} actions={{
+    <SessionTail scheduled={scheduled} running={running} unread={unread} pending={pending} goal={goal} requestGoal={requestGoal} t={t} actions={{
       menu: <Action label={t('sessionMenu')} icon="more" run={menu} />,
       pin: allowed ? <Action label={t(pinned ? 'unpinChat' : 'pinChat')} icon={pinned ? 'pinSolid' : 'pinOutline'} pinned={pinned} busy={busy} run={toggle} /> : undefined,
     }} />
@@ -144,23 +145,25 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
     return { ...catalog, ids, byId: Object.fromEntries(ids.map(id => [id, catalog.byId[id]])) as typeof catalog.byId };
   }, [catalog, canReadPending, pendingIds, removedIds]);
   const runningTasks = useMemo(() => runningTaskSessions(sessions, statuses), [sessions, statuses]);
-  const [goalReadEpoch, setGoalReadEpoch] = useState(0);
-  const goalRead = useRef<SessionId>();
-  const attemptedGoalReads = useRef(new Set<SessionId>());
-  useEffect(() => {
-    const unread = tree.unread ?? [];
-    for (const id of attemptedGoalReads.current) if (!unread.includes(id)) attemptedGoalReads.current.delete(id);
-    if (goalRead.current) return;
-    const candidate = sessions.ids.find(id => unread.includes(id) && sessions.byId[id]?.origin !== 'subagent'
-      && taskGoal(sessions, id) === undefined && !attemptedGoalReads.current.has(id));
-    if (!candidate) return;
-    goalRead.current = candidate;
-    attemptedGoalReads.current.add(candidate);
-    void commands.refreshTaskGoal(candidate).catch(() => {}).finally(() => {
-      goalRead.current = undefined;
-      setGoalReadEpoch(value => value + 1);
-    });
-  }, [commands, goalReadEpoch, sessions, tree.unread]);
+  // Cold list rows may omit Goal when the host's projection cache has a miss.
+  // Only visible rows request an authorized refill, one at a time across both views.
+  const goalReads = useMemo(() => ({ seen: new Set<SessionId>(), queue: [] as SessionId[], running: false }), [commands]);
+  useEffect(() => () => { goalReads.queue.length = 0; goalReads.seen.clear(); }, [goalReads]);
+  const requestGoal = useCallback((id: SessionId) => {
+    if (goalReads.seen.has(id)) return;
+    goalReads.seen.add(id);
+    goalReads.queue.push(id);
+    if (goalReads.running) return;
+    goalReads.running = true;
+    void (async () => {
+      let next: SessionId | undefined;
+      while ((next = goalReads.queue.shift()) !== undefined) {
+        try { await commands.refreshTaskGoal(next); }
+        catch { /* Unknown remains unknown; do not invent a Goal status. */ }
+      }
+      goalReads.running = false;
+    })();
+  }, [commands, goalReads]);
   const workspaces = useWorkspaces(state => state);
   const onConversation = usePanelInfo(info => info.activePanelId === null);
   useEffect(() => { if (!onConversation) closeMenu(); }, [onConversation, closeMenu]);
@@ -367,14 +370,19 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
   const rows = (project: string, depth: number) => (chatGroups.get(project) ?? [])
     .map(id => sessions.byId[id as SessionId])
     .filter(session => !archived.has(session.id) && (!session.blank || session.title))
-    .map(session => <SessionItem key={session.id} session={session} selected={session.id === active && onConversation}
-        status={statuses.get(session.id)} running={runningTasks.has(session.id)} depth={depth} pinned={pins.has(session.id)} busy={pinning !== undefined} unread={taskCompletionUnread(sessions, session.id, tree.unread?.includes(session.id) ?? false)}
+    .map(session => {
+      const goal = taskGoal(sessions, session.id);
+      return <SessionItem key={session.id} session={session} selected={session.id === active && onConversation}
+        status={statuses.get(session.id)} running={runningTasks.has(session.id)} depth={depth} pinned={pins.has(session.id)} busy={pinning !== undefined}
+        unread={tree.unread?.includes(session.id) ?? false} goal={goalMark(goal)}
+        requestGoal={goal === undefined && !activityOpen ? () => requestGoal(session.id) : undefined}
         scheduled={scheduledSessions.has(session.id)}
         dragProps={drag.row({ kind: 'session', id: session.id, parent: project })}
         drop={drag.highlight?.id === session.id ? drag.highlight.placement : undefined}
         menu={event => openMenu(event, t('sessionMenu'), sessionMenu(session.id, project))}
         open={() => openChat(session.id)}
-        toggle={() => { void togglePin(session.id); }} t={t} useSessionAccess={useSessionAccess} />);
+        toggle={() => { void togglePin(session.id); }} t={t} useSessionAccess={useSessionAccess} />;
+    });
 
   async function removeProject(id: WorkspaceId) {
     await commands.removeProject(id);
@@ -503,7 +511,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
     for (const id of ids) projectNames.set(id, projects.get(project)?.title ?? t('ungrouped'));
   }
   return <>{activityOpen && <ActivityList sessions={sessions} statuses={statuses} runningTasks={runningTasks} archived={archived} unread={tree.unread ?? []}
-    active={onConversation ? active : undefined} projects={projectNames} scheduledSessions={scheduledSessions} open={openChat} preview={commands.replyPreview} t={t} />}
+    active={onConversation ? active : undefined} projects={projectNames} scheduledSessions={scheduledSessions} open={openChat} preview={commands.replyPreview} requestGoal={requestGoal} t={t} />}
     <div hidden={activityOpen} ref={bindScrollerRef} className="wb-tree" aria-label={t('projects')} data-workbench-tree>
     {draft && nameSection(draft)}
     {tree.sections.map(section => {

@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { runningTaskSessions, taskCompletionUnread } from '../lib/client/workspace/task-status.js';
+import { goalMark, runningTaskSessions, taskGoal } from '../lib/client/workspace/task-status.js';
 
 test('live nested subagents keep ancestors running without counting ordinary created chats', () => {
   const sessions = { ids: ['parent', 'ordinary'], byId: {
@@ -14,14 +14,18 @@ test('live nested subagents keep ancestors running without counting ordinary cre
   assert.deepEqual(runningTaskSessions(sessions, new Map()), new Set(['ordinary']));
 });
 
-test('known unfinished Goals suppress the row unread but do not change the input unread state', () => {
+test('Goal marks follow only the public phase, preferring live clear and error over cached hints', () => {
   const sessions = { byId: {}, projectionsBySession: {} };
-  assert.equal(taskCompletionUnread(sessions, 'root', true), false);
+  const mark = () => goalMark(taskGoal(sessions, 'root'));
+  assert.equal(mark(), undefined);
+  sessions.byId.root = { projectionValues: { goal: { goal: { phase: 'paused' } } } };
+  assert.equal(mark(), 'paused');
   for (const phase of ['active', 'paused', 'blocked', 'complete']) {
     sessions.projectionsBySession.root = { values: { goal: { goal: { phase } } } };
-    assert.equal(taskCompletionUnread(sessions, 'root', true), phase === 'complete');
-    assert.equal(taskCompletionUnread(sessions, 'root', false), false);
+    assert.equal(mark(), phase === 'active' ? undefined : phase);
   }
   sessions.projectionsBySession.root.values.goal = null;
-  assert.equal(taskCompletionUnread(sessions, 'root', true), true);
+  assert.equal(mark(), undefined);
+  sessions.projectionsBySession.root = { state: 'error', values: {} };
+  assert.equal(mark(), undefined);
 });

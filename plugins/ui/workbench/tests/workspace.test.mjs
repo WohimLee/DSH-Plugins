@@ -92,15 +92,24 @@ test('live user activity advances only the affected chat within its pin group an
     changeStatus('b', true, false);
     changeStatus('b', false, true);
     assert.deepEqual(store.getSnapshot().unread, ['b']);
+    changeStatus('b', true, false);
+    assert.deepEqual(store.getSnapshot().unread, ['b'], 'a new run hides but does not clear unread');
+    changeStatus('b', false, true);
+    update('b', { retainedBy: { mainView: 1 } });
     changeStatus('b', false, false);
-    assert.deepEqual(store.getSnapshot().unread, []);
+    assert.deepEqual(store.getSnapshot().unread, [], 'the foreground acknowledgement clears automatic unread');
+    store.update(state => ({ ...state, unread: ['b'] }));
+    changeStatus('b', true, false);
+    assert.deepEqual(store.getSnapshot().unread, ['b'], 'a manual unread survives running even in the foreground');
     update('c', { updatedAt: 20 });
     assert.deepEqual(order(store), ['p1', 'p2', 'c', 'a', 'b']);
     update('p2', { updatedAt: 21 });
     assert.deepEqual(order(store), ['p2', 'p1', 'c', 'a', 'b']);
     for (const dispose of disposers.splice(0).reverse()) dispose();
     assert.equal(listeners.size, 0);
-    assert.deepEqual(order(createTreeStore(ctx)), ['p2', 'p1', 'c', 'a', 'b']);
+    const reopened = createTreeStore(ctx);
+    assert.deepEqual(order(reopened), ['p2', 'p1', 'c', 'a', 'b']);
+    assert.deepEqual(reopened.getSnapshot().unread, ['b'], 'manual unread survived reopening the store');
   } finally {
     for (const dispose of disposers) dispose();
     if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);

@@ -190,6 +190,11 @@ export const workspaceStyles = `
 .wb-session-tail > [data-wb-tail-slot="auxiliary"] { grid-column: auxiliary; }
 .wb-session-tail > :is([data-wb-tail-slot="menu"], [aria-haspopup="menu"]) { grid-column: menu; }
 .wb-session-tail > :is([data-wb-tail-slot="primary"], [aria-pressed], .wb-status-running, .wb-status-unread, .wb-status-scheduled) { grid-column: primary; }
+/* Without another mark, Goal takes the primary track instead of reserving a blank slot. */
+.wb-session-tail > .wb-status-goal { grid-column: primary; }
+.wb-session-tail[data-tail-signal]:not([data-pending]) > .wb-status-goal,
+.wb-session-tail:has(> [data-pinned]) > .wb-status-goal { grid-column: menu; }
+.wb-session-tail[data-tail-signal="scheduled"]:has(> [data-pinned]) > .wb-status-goal { grid-column: auxiliary; }
 /* The persistent pin owns the primary track; on desktop an idle clock may share the row. */
 .wb-session-tail:has(> [data-pinned]) > :is(.wb-status-running, .wb-status-unread) { grid-column: auxiliary; }
 .wb-session-tail:has(> [data-pinned]) > .wb-status-scheduled { grid-column: menu; }
@@ -200,16 +205,21 @@ export const workspaceStyles = `
     --wb-title-extra: calc(2 * var(--wb-tail-step));
     &:has(.wb-session-tail > [data-pinned]):has(.wb-session-tail > :is(.wb-status-running, .wb-status-unread)) { --wb-title-extra: 0px; }
     &:has(.wb-session-tail > [data-pinned]):has(.wb-status-scheduled) { --wb-title-extra: var(--wb-tail-step); }
-    &:not([data-pending], :has(.wb-session-tail > :is([data-pinned], .wb-status-running, .wb-status-unread, .wb-status-scheduled))) {
+    &:not([data-pending], :has(.wb-session-tail > :is([data-pinned], .wb-status-running, .wb-status-unread, .wb-status-scheduled, .wb-status-goal))) {
       --wb-title-extra: calc(2 * var(--wb-tail-step) + var(--wb-session-tail-size) + 6px);
     }
+    &:has(.wb-session-tail[data-goal-mark][data-tail-signal]:not([data-pending])) { --wb-title-extra: var(--wb-tail-step); }
+    &:has(.wb-session-tail[data-goal-mark]:not([data-tail-signal]) > [data-pinned]) { --wb-title-extra: var(--wb-tail-step); }
+    &:has(.wb-session-tail[data-goal-mark][data-tail-signal]:not([data-pending]) > [data-pinned]),
     &[data-pending] { --wb-title-extra: 0px; }
+    & .wb-session-tail[data-goal-mark][data-tail-signal="status"]:has(> [data-pinned]) {
+      grid-template-columns: [goal] var(--wb-tail-col) [auxiliary] var(--wb-tail-col) [menu] var(--wb-tail-col) [primary] var(--wb-tail-col);
+      & > .wb-status-goal { grid-column: goal; }
+    }
     & .wb-session-tail > .wb-tree-action:not([data-pinned]) { opacity: 0; pointer-events: none; }
   }
   .wb-tree-row[data-wb-kind="session"]:is(:hover, :has(:focus-visible)) .wb-session-tail {
-    & > :is(.wb-status-scheduled, .wb-status-unread, .wb-status-pending[data-pending-interaction="question"]) { display: none; }
-    /* Keep the status available to assistive technology without covering the pin. */
-    & > .wb-status-running { opacity: 0; pointer-events: none; }
+    & > :is(.wb-status-goal, .wb-status-scheduled, .wb-status-unread, .wb-status-pending, .wb-status-running) { display: none; }
   }
 }
 @media (hover: none) {
@@ -217,10 +227,12 @@ export const workspaceStyles = `
     grid-template-columns: [touch] var(--wb-tail-col) [auxiliary] var(--wb-tail-col) [menu] var(--wb-tail-col) [primary] var(--wb-tail-col);
   }
   .wb-session-tail[data-actions] > [data-wb-tail-slot="touch"] { display: block; }
+  .wb-session-tail[data-actions][data-goal-mark]:not([data-pending]) > .wb-status-goal { grid-column: touch; }
   .wb-session-tail[data-actions] > .wb-status-scheduled { grid-column: auxiliary; }
   .wb-session-tail:has(> [aria-pressed="false"]) > .wb-status-unread,
   .wb-session-tail:has(> .wb-status-running) > [aria-pressed="false"] { grid-column: auxiliary; }
-  .wb-tree-row[data-wb-kind="session"]:not([data-pending], :has(.wb-status-scheduled),
+  .wb-tree-row[data-wb-kind="session"]:has(.wb-session-tail[data-goal-mark]:not([data-pending])) { --wb-title-extra: 0px; }
+  .wb-tree-row[data-wb-kind="session"]:not([data-pending], :has(.wb-status-scheduled, .wb-status-goal),
     :has(.wb-status-unread):has([aria-pressed]), :has(.wb-status-running):has([aria-pressed])) {
     --wb-title-extra: calc(2 * var(--wb-tail-step));
   }
@@ -228,13 +240,18 @@ export const workspaceStyles = `
 /* A pending label shares the tail without moving either visible action button. */
 .wb-tree-row[data-wb-kind="session"][data-pending] { --wb-title-extra: 0px; }
 .wb-session-tail[data-pending] {
-  grid-template-columns: [pending] minmax(0, max-content);
+  grid-template-columns: var(--wb-pending-goal-track,) [pending] minmax(0, max-content);
   max-inline-size: 65%;
 }
 .wb-session-tail[data-pending][data-actions] {
-  grid-template-columns: [pending] minmax(0, max-content) [menu] var(--wb-tail-col) [primary] var(--wb-tail-col);
-  /* Reserve the icon and both actions, even where deep indentation leaves little text space. */
-  max-inline-size: max(calc(24px + 2 * var(--wb-tail-step)), calc(100% - var(--wb-session-title-inset) - 32px));
+  grid-template-columns: var(--wb-pending-goal-track,) [pending] minmax(0, max-content) [menu] var(--wb-tail-col) [primary] var(--wb-tail-col);
+  /* Keep the status icon and both actions even with deep indentation. */
+  max-inline-size: max(calc(24px + 2 * var(--wb-tail-step) + var(--wb-pending-goal-size, 0px)), calc(100% - var(--wb-session-title-inset) - 32px));
+}
+.wb-session-tail[data-pending][data-goal-mark] {
+  --wb-pending-goal-track: [goal] var(--wb-tail-col);
+  --wb-pending-goal-size: var(--wb-tail-col);
+  & > .wb-status-goal { grid-column: goal; }
 }
 .wb-status-pending {
   grid-column: pending;
@@ -252,9 +269,6 @@ export const workspaceStyles = `
   font-weight: 500;
   line-height: 18px;
   color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-state-warn-tertiary);
-}
-.wb-status-pending[data-pending-interaction="question"] {
   color: light-dark(#215fa9, var(--wb-unread-blue));
   background: light-dark(color-mix(in srgb, var(--wb-unread-blue) 12%, transparent),
     color-mix(in srgb, var(--wb-unread-blue) 5%, transparent));
@@ -263,16 +277,28 @@ export const workspaceStyles = `
 .wb-status-pending > span { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wb-tree-row[data-wb-kind="session"] .wb-status-pending { pointer-events: auto; }
 @media (hover: hover) {
-  .wb-tree-row[data-wb-kind="session"][data-pending="question"]:is(:hover, :has(:focus-visible)) .wb-session-tail[data-actions] {
+  .wb-tree-row[data-wb-kind="session"][data-pending]:is(:hover, :has(:focus-visible)) .wb-session-tail[data-actions] {
     grid-template-columns: [menu] var(--wb-tail-col) [primary] var(--wb-tail-col);
     max-inline-size: none;
   }
   .wb-tree-row[data-wb-kind="session"]:not(:hover, :has(:focus-visible)) .wb-session-tail[data-pending][data-actions] {
-    grid-template-columns: [pending] minmax(0, max-content) [menu] 0 [primary] 0;
+    grid-template-columns: var(--wb-pending-goal-track,) [pending] minmax(0, max-content) [menu] 0 [primary] 0;
     column-gap: 0;
-    &:has(> [data-pinned]) { grid-template-columns: [pending] minmax(0, max-content) [menu] 0 [primary] var(--wb-tail-col); }
+    &:has(> [data-pinned]) { grid-template-columns: var(--wb-pending-goal-track,) [pending] minmax(0, max-content) [menu] 0 [primary] var(--wb-tail-col); }
     & > .wb-tree-action:not([data-pinned]) { inline-size: 0; overflow: clip; }
   }
+}
+.wb-status-goal {
+  display: block;
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+.wb-status-goal[data-goal-phase="blocked"] {
+  color: light-dark(color-mix(in srgb, var(--dsw-alias-state-warn-primary) 64%, var(--dsw-alias-label-primary)), var(--dsw-alias-state-warn-primary));
+}
+.wb-status-goal[data-goal-phase="complete"] {
+  color: light-dark(color-mix(in srgb, var(--dsw-alias-state-success-primary) 64%, var(--dsw-alias-label-primary)), var(--dsw-alias-state-success-primary));
 }
 .wb-status-scheduled {
   display: inline-flex;

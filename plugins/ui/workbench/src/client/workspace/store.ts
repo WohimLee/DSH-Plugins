@@ -83,7 +83,10 @@ export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<
       if (status.completionUnread && !before?.completionUnread && !unread.has(id)) {
         unread.add(id);
         changed = true;
-      } else if (!status.completionUnread && (before?.completionUnread || status.running) && unread.delete(id)) {
+      } else if (!status.completionUnread && before?.completionUnread && !status.running
+        && (source.getSnapshot().byId[id]?.retainedBy?.mainView ?? 0) > 0 && unread.delete(id)) {
+        // The host also drops its completion indicator when a new run starts;
+        // only acknowledging the conversation should clear Workbench unread.
         changed = true;
       }
     }

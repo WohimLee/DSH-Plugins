@@ -1,16 +1,17 @@
-import { taskCompletionUnread } from './task-status.js';
+import { goalMark, taskGoal, type GoalMark } from './task-status.js';
 import { useEffect, useRef, useState } from 'react';
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SessionId, WorkspaceCommands } from './commands.js';
-import { pendingLabel, SessionTail, visiblePendingKind } from './SessionTail.js';
+import { tailDescription, SessionTail, visiblePendingKind } from './SessionTail.js';
 
 type Translator = PropsLocale<'workbench'>['t'];
 type Chat = SessionListState['byId'][SessionId];
 
-function ActivityRow({ chat, project, status, unread, running, active, scheduled, preview, open, t }: {
+function ActivityRow({ chat, project, status, unread, running, active, scheduled, goal, requestGoal, preview, open, t }: {
   chat: Chat; project?: string; status?: SessionStatus; unread: boolean; running: boolean; active: boolean; scheduled: boolean;
+  goal?: GoalMark; requestGoal?: () => void;
   preview: WorkspaceCommands['replyPreview']; open: (id: SessionId) => void; t: Translator;
 }) {
   const row = useRef<HTMLButtonElement>(null);
@@ -29,21 +30,21 @@ function ActivityRow({ chat, project, status, unread, running, active, scheduled
     return () => { controller.abort(); observer.disconnect(); };
   }, [chat.id, chat.updatedAt, running, preview]);
   return <button ref={row} className="wb-activity-row" aria-current={active || undefined}
-    aria-description={pending ? pendingLabel(pending, t) : undefined} onClick={() => open(chat.id)}>
+    aria-description={tailDescription(t, pending, unread, goal, running, scheduled)} onClick={() => open(chat.id)}>
     <span className="wb-activity-line">
       <span className="wb-activity-heading">
         <span title={chat.displayTitle}>{chat.displayTitle}</span><small title={project}>{project}</small>
       </span>
-      <SessionTail scheduled={scheduled} running={running} unread={unread} pending={pending} t={t} />
+      <SessionTail scheduled={scheduled} running={running} unread={unread} pending={pending} goal={goal} requestGoal={requestGoal} t={t} />
     </span>
     {text && <span className="wb-activity-preview">{text}</span>}
   </button>;
 }
 
-export function ActivityList({ sessions, statuses, runningTasks, archived, unread, active, projects, scheduledSessions, open, preview, t }: {
+export function ActivityList({ sessions, statuses, runningTasks, archived, unread, active, projects, scheduledSessions, open, preview, requestGoal, t }: {
   sessions: SessionListState; statuses: SessionStatusSnapshot; runningTasks: ReadonlySet<SessionId>; archived: ReadonlySet<SessionId>;
   unread: readonly string[]; active?: SessionId; projects: ReadonlyMap<string, string>; scheduledSessions: ReadonlySet<string>;
-  open: (id: SessionId) => void; preview: WorkspaceCommands['replyPreview']; t: Translator;
+  open: (id: SessionId) => void; preview: WorkspaceCommands['replyPreview']; requestGoal: (id: SessionId) => void; t: Translator;
 }) {
   const groups = new Map<string, Chat[]>();
   const priority: Chat[] = [];
@@ -65,9 +66,13 @@ export function ActivityList({ sessions, statuses, runningTasks, archived, unrea
     {!sections.length && <p className="wb-tree-error">{t('noActivity')}</p>}
     {sections.map(([label, chats]) => <section key={label} className="wb-tree-section">
       <h3>{label}</h3>
-      {chats.map(chat => <ActivityRow key={chat.id} chat={chat} project={projects.get(chat.id) ?? t('ungrouped')}
-        status={statuses.get(chat.id)} running={runningTasks.has(chat.id)} unread={taskCompletionUnread(sessions, chat.id, unread.includes(chat.id))}
-        active={chat.id === active} scheduled={scheduledSessions.has(chat.id)} open={open} preview={preview} t={t} />)}
+      {chats.map(chat => {
+        const goal = taskGoal(sessions, chat.id);
+        return <ActivityRow key={chat.id} chat={chat} project={projects.get(chat.id) ?? t('ungrouped')}
+          status={statuses.get(chat.id)} running={runningTasks.has(chat.id)} unread={unread.includes(chat.id)}
+          goal={goalMark(goal)} requestGoal={goal === undefined ? () => requestGoal(chat.id) : undefined}
+          active={chat.id === active} scheduled={scheduledSessions.has(chat.id)} open={open} preview={preview} t={t} />;
+      })}
     </section>)}
   </div>;
 }

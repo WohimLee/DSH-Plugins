@@ -28,7 +28,9 @@ export function taskGoal(sessions: SessionListState, id: SessionId): SessionList
   return current === undefined ? sessions.byId[id]?.projectionValues?.goal : current;
 }
 
-export function taskCompletionUnread(sessions: SessionListState, id: SessionId, unread: boolean): boolean {
-  const goal = taskGoal(sessions, id);
-  return unread && (goal === null || goal?.goal.phase === 'complete');
+export type GoalMark = 'paused' | 'blocked' | 'complete';
+
+export function goalMark(goal: ReturnType<typeof taskGoal>): GoalMark | undefined {
+  const phase = goal?.goal.phase;
+  return phase === 'paused' || phase === 'blocked' || phase === 'complete' ? phase : undefined;
 }

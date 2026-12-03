@@ -86,33 +86,44 @@ export async function apply(ctx, config) {
     await ctx.sessionController.rename({ sessionId, title: 'Workbench ' + suffix });
   }
   const recordSubagent = async (stage) => {
-    if (stage === 'pause-goal' || stage === 'complete-goal' || stage === 'clear-goal') {
-      const result = await ctx.sessionController.resolveAgent('workbench-test-beta');
+    const [operation, sessionId = 'workbench-test-beta'] = stage.split(':');
+    if (['start-goal', 'pause-goal', 'block-goal', 'complete-goal', 'clear-goal'].includes(operation)) {
+      const result = await ctx.sessionController.resolveAgent(sessionId);
       if ('error' in result) throw new Error('Missing goal fixture session');
       const session = result.agent.session;
       const change = { kind: 'goal/change', version: 1 };
-      if (stage === 'pause-goal') {
+      const prior = session.ownEvents().findLast(event => event.type === 'goal/change')?.data;
+      if (prior?.goal && !prior.goal.id.startsWith('workbench-task-status-')) throw new Error('Unexpected non-fixture goal');
+      const goal = prior?.goal;
+      if (!goal && (operation === 'start-goal' || operation === 'pause-goal')) {
         const now = Date.now();
-        const goal = { id: 'workbench-task-status-' + randomUUID(), objective: 'Keep the Workbench fixture goal unfinished', maxGoalRounds: 10 };
+        const definition = { id: 'workbench-task-status-' + randomUUID(), objective: 'Keep the Workbench fixture goal unfinished', maxGoalRounds: 10 };
         const snapshot = (operation, phase, revision) => ['goal/change', {
           ...change, operation, roundsStarted: 0, createdAt: now, updatedAt: now,
-          goal: { ...goal, phase, revision },
+          goal: { ...definition, phase, revision },
         }];
         // Seed the real goal projection without activating its continuation driver.
-        session.append([snapshot('create', 'active', 1), snapshot('pause', 'paused', 2)]);
+        session.append([snapshot('create', 'active', 1),
+          ...(operation === 'pause-goal' ? [snapshot('pause', 'paused', 2)] : [])]);
       } else {
-        const prior = session.ownEvents().findLast(event => event.type === 'goal/change')?.data;
-        if (!prior?.goal?.id.startsWith('workbench-task-status-')) throw new Error('Missing fixture goal snapshot');
-        const { goal, createdAt, roundsStarted } = prior;
-        if (stage === 'clear-goal') {
+        if (!goal) throw new Error('Missing fixture goal snapshot');
+        const { id, revision, objective, maxGoalRounds, phase } = goal;
+        const { createdAt, roundsStarted } = prior;
+        if (operation === 'clear-goal') {
           session.append('goal/change', {
-            ...change, operation: 'clear', cleared: { id: goal.id, revision: goal.revision + 1 }, clearedAt: Date.now(),
+            ...change, operation: 'clear', cleared: { id, revision: revision + 1 }, clearedAt: Date.now(),
           });
         } else {
-          if (goal.phase !== 'paused') throw new Error('Expected paused fixture goal');
+          const [mutation, nextPhase] = {
+            'pause-goal': ['pause', 'paused'], 'block-goal': ['block', 'blocked'], 'complete-goal': ['complete', 'complete'],
+          }[operation] ?? [];
+          if (!mutation || (mutation !== 'complete' && phase !== 'active') || phase === 'complete') {
+            throw new Error('Unexpected fixture transition: ' + phase + ' → ' + operation);
+          }
           session.append('goal/change', {
-            ...change, operation: 'complete', createdAt, roundsStarted, updatedAt: Date.now(),
-            goal: { ...goal, phase: 'complete', revision: goal.revision + 1 },
+            ...change, operation: mutation, createdAt, roundsStarted, updatedAt: Date.now(),
+            goal: { id, revision: revision + 1, objective, maxGoalRounds, phase: nextPhase,
+              ...(nextPhase === 'blocked' ? { blockedReason: { code: 'fixture-blocker', message: 'Waiting for fixture input' } } : {}) },
           });
         }
       }
