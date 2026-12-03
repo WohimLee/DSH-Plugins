@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "title": "Markdown preview",
+    "description": "Switch between rendered Markdown and read-only source in the same file tab, without losing your reading position."
+  },
+  "viewer": "Markdown+",
+  "viewSource": "View source",
+  "viewPreview": "View preview",
+  "imageUnavailable": "Image unavailable"
+}

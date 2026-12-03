@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "title": "Markdown 预览",
+    "description": "在右栏同一个文件标签中切换 Markdown 预览和只读源码，分别保留两种视图的阅读位置。"
+  },
+  "viewer": "Markdown+",
+  "viewSource": "查看源码",
+  "viewPreview": "查看预览",
+  "imageUnavailable": "图片不可用"
+}

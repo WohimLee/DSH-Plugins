@@ -1,0 +1,21 @@
+---
+title: Isolated YAML title
+tags:
+  - fixture-only
+---
+
+# Markdown fixture heading
+
+A first paragraph with **strong text**, `inline code`, and a [relative document](target.md).
+
+![Workspace fixture image](assets/fixture%20image.png)
+
+| Wide column Alpha | Wide column Beta | Wide column Gamma | Wide column Delta | Wide column Epsilon | Wide column Zeta | Wide column Eta | Wide column Theta | Wide column Iota |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| alpha_cell_content | beta_cell_content | gamma_cell_content | delta_cell_content | epsilon_cell_content | zeta_cell_content | eta_cell_content | theta_cell_content | rightmost_cell_content |
+
+```text
+A fenced code specimen.
+```
+
+A long source line: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789

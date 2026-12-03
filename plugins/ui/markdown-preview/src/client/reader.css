@@ -1,0 +1,72 @@
+.dsh-mdp-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dsh-mdp-control:hover { background: var(--dsw-alias-interactive-bg-hover-accent); }
+.dsh-mdp-control:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -1px; }
+.dsh-mdp-control svg { flex: none; }
+.dsh-mdp-scroll {
+  box-sizing: border-box;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  white-space: normal;
+  container-type: inline-size;
+}
+.dsh-mdp-scroll[data-dsh-mdp-more] { height: calc(100% - 40px); }
+.dsh-mdp-scroll:focus-visible { outline: 1px solid var(--dsw-alias-link); outline-offset: -1px; }
+.dsh-mdp-document { padding: 10px 16px 24px; }
+.dsh-mdp-empty { color: var(--dsw-alias-label-secondary); font: var(--dsw-font-markdown-base); }
+@container (min-width: 640px) { .dsh-mdp-document { padding-inline: 24px; } }
+.dsh-mdp-source {
+  display: grid;
+  column-gap: 9px;
+  padding: 7px 12px 24px;
+  font-family: var(--ds-font-family-code, var(--dsw-font-mono, ui-monospace, monospace));
+  font-size: 12px;
+  line-height: 22px;
+  tab-size: 4;
+}
+.dsh-mdp-line { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.dsh-mdp-gutter {
+  grid-column: 1;
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-mdp-source-text {
+  grid-column: 2;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 22px;
+}
+.dsh-mdp-source-text [data-dsh-mdp-mark="heading"] {
+  color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 76%, var(--dsw-alias-label-primary));
+  font-weight: 600;
+}
+.dsh-mdp-source-text [data-dsh-mdp-mark="symbol"] {
+  color: color-mix(in srgb, var(--dsw-alias-link) 65%, var(--dsw-alias-label-primary));
+}
+.dsh-mdp-source-text [data-dsh-mdp-mark="link"] {
+  color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 65%, var(--dsw-alias-label-primary));
+}
+.dsh-mdp-source-text [data-dsh-mdp-mark="code"] {
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-label) 65%, var(--dsw-alias-label-primary));
+}
+.dsh-mdp-source-text [data-dsh-mdp-mark="emphasis"] { color: var(--dsw-alias-label-secondary); }
