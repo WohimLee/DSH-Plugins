@@ -56,7 +56,8 @@ test('live user activity advances only the affected chat within its pin group an
     getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value),
   } });
   const ids = ['p1', 'p2', 'a', 'b', 'c'];
-  let byId = Object.fromEntries(ids.map((id, updatedAt) => [id, { id, updatedAt }]));
+  let byId = Object.fromEntries(ids.map((id, updatedAt) => [id, { id, updatedAt,
+    projectionValues: { workbenchNotifications: { reply: -1, replyAt: -1, goal: -1, goalAt: -1 } } }]));
   const listeners = new Set();
   const disposers = [];
   const project = { id: 'group', sessionIds: ids };
@@ -90,6 +91,7 @@ test('live user activity advances only the affected chat within its pin group an
     changeStatus('b', false, false);
     assert.deepEqual(store.getSnapshot().unread ?? [], []);
     changeStatus('b', true, false);
+    update('b', { projectionValues: { workbenchNotifications: { reply: 9, replyAt: 1, goal: -1, goalAt: -1 } } });
     changeStatus('b', false, true);
     assert.deepEqual(store.getSnapshot().unread, ['b']);
     changeStatus('b', true, false);
@@ -97,7 +99,8 @@ test('live user activity advances only the affected chat within its pin group an
     changeStatus('b', false, true);
     update('b', { retainedBy: { mainView: 1 } });
     changeStatus('b', false, false);
-    assert.deepEqual(store.getSnapshot().unread, [], 'the foreground acknowledgement clears automatic unread');
+    assert.deepEqual(store.getSnapshot().unread, ['b'], 'passive restoration does not acknowledge the reply');
+    store.update(state => ({ ...state, unread: [] }));
     store.update(state => ({ ...state, unread: ['b'] }));
     changeStatus('b', true, false);
     assert.deepEqual(store.getSnapshot().unread, ['b'], 'a manual unread survives running even in the foreground');

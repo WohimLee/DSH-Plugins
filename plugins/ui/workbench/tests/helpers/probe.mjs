@@ -2,9 +2,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
 
-// An independent plugin exercises public Host services and Client slots. The
-// history contains synthetic cancelled turns, never model-generated content.
-export async function createProbe(temp, runtimeVersion) {
+// An independent plugin exercises public Host services and Client slots. All
+// session events are synthetic; the fixture never requests a model.
+export async function createProbe(temp, runtimeVersion, { unreadRecoveryOnly = false } = {}) {
   const directory = join(temp, 'probe');
   await mkdir(join(directory, 'lib'), { recursive: true });
   const workspace = join(temp, 'workspace');
@@ -26,7 +26,7 @@ export async function createProbe(temp, runtimeVersion) {
   await writeFile(join(directory, 'cordis.patch.yml'), stringify([
     { id: 'workspace-controller', config: { documentsDirectory: join(temp, 'documents') } },
     { insert: [{ id: 'dsh-workbench-probe:main', name: pkg.name,
-      config: { path: workspace, activity: join(temp, 'activity'), deletionPath, deletionLocations: join(temp, 'deletion-locations.json') } }] },
+      config: { path: workspace, activity: join(temp, 'activity'), deletionPath, deletionLocations: join(temp, 'deletion-locations.json'), unreadRecoveryOnly } }] },
   ]));
   const assistantMarkdown = [
     'Activity preview fixture',
@@ -58,9 +58,10 @@ export async function apply(ctx, config) {
   const activityCalls = ['read', 'fixture_lookup', 'bash', 'edit'].map(name => ({
     type: 'tool-call', id: randomUUID(), name, arguments: '{}',
   }));
-  for (const suffix of [...Array.from({ length: 10 }, (_, index) => 'extra-' + index), 'alpha', 'beta']) {
+  const extras = config.unreadRecoveryOnly ? ['history'] : Array.from({ length: 10 }, (_, index) => 'extra-' + index);
+  for (const suffix of [...extras, 'alpha', 'beta']) {
     const sessionId = 'workbench-test-' + suffix;
-    await ctx.sessionController.create({ workspaceId: workspace.workspaceId, sessionId });
+    await ctx.sessionController.create(suffix === 'history' ? { cwd: config.path, sessionId } : { workspaceId: workspace.workspaceId, sessionId });
     const session = ctx.agents.get(sessionId)?.session;
     if (session && !session.ownEvents().some(event => event.type === 'turn/start')) session.append([
       ['turn/start', { turn: 1 }],
@@ -163,6 +164,52 @@ export async function apply(ctx, config) {
       ctx.emit('agent/status', { agent, status: agent.status });
     }
   };
+  async function recordUnreadTurn({ action, sessionId, reply, completeGoal }) {
+    const result = await ctx.sessionController.resolveAgent(sessionId);
+    if ('error' in result) throw new Error('Missing unread fixture session: ' + sessionId);
+    const { agent } = result;
+    const { session } = agent;
+    const lastTurn = session.ownEvents().findLast(event => event.type === 'turn/start')?.data.turn ?? 0;
+    if (action === 'start') {
+      const turn = lastTurn + 1;
+      // Supply the same lifecycle signal seen by uiSession, but do not admit a
+      // model request. Completion itself goes through the real Session log.
+      Object.defineProperty(agent, 'status', { configurable: true, value: 'running' });
+      ctx.emit('agent/status', { agent, status: agent.status });
+      session.append([
+        ['turn/start', { turn }],
+        ['user/message', { id: randomUUID(), role: 'user', content: [{ type: 'text', text: 'Request for ' + reply }], source: { kind: 'user' } }, { surfaceOp: 'append' }],
+        ['step/start', { turn, step: 1 }],
+      ]);
+    } else if (action === 'finish') {
+      if (agent.status !== 'running' || session.ownEvents().some(event => event.type === 'turn/end' && event.data.turn === lastTurn)) {
+        throw new Error('Unread fixture must finish an open turn');
+      }
+      session.append([
+        ['assistant/message', { turn: lastTurn, step: 1, usage: { inputTokens: 4, outputTokens: 2 }, stream: [], message: {
+          id: randomUUID(), role: 'assistant', content: [{ type: 'text', text: reply }], source: { kind: 'model', provider: 'fixture', model: 'Fixture model' },
+        } }, { surfaceOp: 'append' }],
+        ['step/end', { turn: lastTurn, step: 1 }],
+      ]);
+      if (completeGoal) await recordSubagent('complete-goal:' + sessionId);
+      session.append('turn/end', { turn: lastTurn, reason: { kind: 'completed' } });
+      delete agent.status;
+      ctx.emit('agent/status', { agent, status: agent.status });
+    } else throw new Error('Unknown unread fixture action: ' + action);
+    await ctx.sessions.flush(session);
+    return { turn: action === 'start' ? lastTurn + 1 : lastTurn };
+  }
+  if (config.unreadRecoveryOnly) {
+    const sessionId = 'workbench-test-history';
+    const result = await ctx.sessionController.resolveAgent(sessionId);
+    if ('error' in result) throw new Error('Missing historical Goal fixture');
+    if (!result.agent.session.ownEvents().some(event => event.type === 'goal/change')) {
+      await recordSubagent('start-goal:' + sessionId);
+      const reply = 'Historical Goal fixture reply';
+      await recordUnreadTurn({ action: 'start', sessionId, reply });
+      await recordUnreadTurn({ action: 'finish', sessionId, reply, completeGoal: true });
+    }
+  }
   let scheduledFixture;
   async function updateScheduledFixture(action) {
     if (action === 'create') {
@@ -302,6 +349,17 @@ export async function apply(ctx, config) {
     }
     if (id === 'question-reply-fixture') {
       void recordQuestionReply(text).catch(error => ctx.logger.warn('Question reply fixture failed: %s', error));
+      return;
+    }
+    if (id === 'unread-turn-fixture') {
+      const report = async value => {
+        const path = config.activity + '.unread-turn';
+        await writeFile(path + '.tmp', JSON.stringify({ eventId, ...value }));
+        await rename(path + '.tmp', path);
+      };
+      void recordUnreadTurn(JSON.parse(text))
+        .then(report, error => report({ error: String(error) }))
+        .catch(error => ctx.logger.warn('Unread turn fixture failed: %s', error));
       return;
     }
     if (id === 'turn-error-fixture') {

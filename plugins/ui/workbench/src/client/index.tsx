@@ -31,6 +31,7 @@ import { SectionAction } from './workspace/SectionAction.js';
 import { WorkspaceTree } from './workspace/WorkspaceTree.js';
 import { createSidebarNotice } from './workspace/SidebarNotice.js';
 import { createTreeStore } from './workspace/store.js';
+import { acknowledgeNotification } from './workspace/notifications.js';
 import { createViewToggle, registerWorkspaceView } from './workspace/view.js';
 
 export const inject = ['slots', 'layout', 'uiSession', 'uiWorkspace', 'locale', 'remoteAccess', 'sessions', 'workspaces', 'sidebarRight', 'sidebarRightTabs', 'remote', 'remote.workspace', 'remote.workspaceFiles', 'remote.session', 'remote.directoryPicker'];
@@ -115,7 +116,10 @@ function assemble(ctx: Context): void {
     inject: () => ({
       newSection: () => { activity.set(false); drafts.begin({ kind: 'section' }); },
       search: (...args: Parameters<typeof ctx.sessions.search>) => ctx.sessions.search(...args),
-      openSession: ctx.uiWorkspace.openSession.bind(ctx.uiWorkspace),
+      async openSession(id: Parameters<typeof ctx.uiWorkspace.openSession>[0]) {
+        await ctx.uiWorkspace.openSession(id);
+        if (typeof id === 'string') tree.update(state => acknowledgeNotification(state, id));
+      },
       toggleActivity: () => activity.set(!activity.getSnapshot()),
       hooks: { sources, nativeView: view.native, activity, tree },
     }),

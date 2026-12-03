@@ -30,7 +30,7 @@ export function taskGoal(sessions: SessionListState, id: SessionId): SessionList
 
 export type GoalMark = 'paused' | 'blocked' | 'complete';
 
-export function goalMark(goal: ReturnType<typeof taskGoal>): GoalMark | undefined {
+export function goalMark(goal: ReturnType<typeof taskGoal>, completionUnread = false): GoalMark | undefined {
   const phase = goal?.goal.phase;
-  return phase === 'paused' || phase === 'blocked' || phase === 'complete' ? phase : undefined;
+  return phase === 'paused' || phase === 'blocked' || (phase === 'complete' && completionUnread) ? phase : undefined;
 }

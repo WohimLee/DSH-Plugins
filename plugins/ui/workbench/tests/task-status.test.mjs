@@ -22,7 +22,8 @@ test('Goal marks follow only the public phase, preferring live clear and error o
   assert.equal(mark(), 'paused');
   for (const phase of ['active', 'paused', 'blocked', 'complete']) {
     sessions.projectionsBySession.root = { values: { goal: { goal: { phase } } } };
-    assert.equal(mark(), phase === 'active' ? undefined : phase);
+    assert.equal(mark(), phase === 'active' || phase === 'complete' ? undefined : phase);
+    if (phase === 'complete') assert.equal(goalMark(taskGoal(sessions, 'root'), true), 'complete');
   }
   sessions.projectionsBySession.root.values.goal = null;
   assert.equal(mark(), undefined);

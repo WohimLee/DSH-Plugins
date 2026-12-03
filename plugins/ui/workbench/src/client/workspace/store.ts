@@ -1,9 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-api-session-controller/client';
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client';
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client';
+import type { WorkbenchNotifications } from '../../notification-types.js';
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots';
 import { emptyTree, placeSession, readTree, sessionGroups } from './tree.js';
 import type { TreeState } from './tree.js';
+import { reconcileNotifications, validWatermark, type NotificationObservation } from './notifications.js';
 
 const storageKey = 'dsh-workbench:workspace-tree:v1';
 
@@ -32,7 +35,8 @@ export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<
       if (disposed) return;
       const next = change(state);
       if (next === state) return;
-      localStorage.setItem(storageKey, JSON.stringify(next));
+      try { localStorage.setItem(storageKey, JSON.stringify(next)); }
+      catch { /* Storage may be denied during document navigation or in private mode. */ }
       state = next;
       publish();
     },
@@ -71,31 +75,95 @@ export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<
   }
 
   const statuses = ctx.uiSession.sessionStatus;
-  let priorStatus = statuses.getSnapshot();
-  ctx.effect(() => statuses.subscribe(() => {
-    const current = statuses.getSnapshot();
-    const previous = priorStatus;
-    priorStatus = current;
-    const unread = new Set(state.unread);
-    let changed = false;
-    for (const [id, status] of current) {
-      const before = previous.get(id);
-      if (status.completionUnread && !before?.completionUnread && !unread.has(id)) {
-        unread.add(id);
-        changed = true;
-      } else if (!status.completionUnread && before?.completionUnread && !status.running
-        && (source.getSnapshot().byId[id]?.retainedBy?.mainView ?? 0) > 0 && unread.delete(id)) {
-        // The host also drops its completion indicator when a new run starts;
-        // only acknowledging the conversation should clear Workbench unread.
-        changed = true;
-      }
+  const panel = ctx.layout?.panelInfo;
+  const generation = (ctx.get?.('connection') as { generation?: HostObservable<unknown> } | undefined)?.generation;
+  type SessionList = ReturnType<typeof source.getSnapshot>;
+  type SessionId = SessionList['ids'][number];
+  let visibleSession: SessionId | undefined;
+  let visibleSince: number | undefined;
+  const valid = (value: WorkbenchNotifications | undefined): value is WorkbenchNotifications => !!value
+    && validWatermark(value.reply) && validWatermark(value.replyAt) && validWatermark(value.goal) && validWatermark(value.goalAt);
+  const requested = new Set<SessionId>();
+  let trackedBeforeRepair = new Set(Object.keys(state.notificationCursors ?? {}));
+  let repair = new AbortController();
+  let repairing = false;
+  function reconcile(snapshot = source.getSnapshot(), extra?: NotificationObservation) {
+    if (disposed) return;
+    const retained = snapshot.ids.find(id => (snapshot.byId[id]?.retainedBy?.mainView ?? 0) > 0);
+    const selected = panel?.getSnapshot().activePanelId == null
+      && (typeof document === 'undefined' || document.visibilityState !== 'hidden') ? retained : undefined;
+    // Passive host selection restore does not acknowledge existing reminders.
+    // Only Workbench open/read actions do; the current visible interval is
+    // used to suppress alerts for commits actually made while viewing it.
+    if (visibleSession !== selected) {
+      visibleSession = selected;
+      visibleSince = selected === undefined ? undefined : Date.now();
     }
-    if (changed) store.update(current => ({ ...current, unread: [...unread] }));
-  }));
-
+    const native = statuses.getSnapshot();
+    const observed: NotificationObservation[] = [];
+    for (const id of snapshot.ids) {
+      const row = snapshot.byId[id];
+      if (!row || row.origin === 'subagent') continue;
+      const projection = snapshot.projectionsBySession?.[id];
+      const value = projection?.state === 'migration-required' ? undefined
+        : projection?.values.workbenchNotifications ?? row.projectionValues?.workbenchNotifications;
+      const fetched = extra?.id === id ? extra.watermarks : undefined;
+      const watermarks = valid(value) ? fetched ? {
+        reply: Math.max(value.reply, fetched.reply), replyAt: value.reply >= fetched.reply ? value.replyAt : fetched.replyAt,
+        goal: Math.max(value.goal, fetched.goal), goalAt: value.goal >= fetched.goal ? value.goalAt : fetched.goalAt,
+      } : value : fetched;
+      observed.push({ id, watermarks, nativeUnread: native.get(id)?.completionUnread });
+    }
+    store.update(s => reconcileNotifications(s, observed, selected, visibleSince));
+    if (repairing || !ctx.remote?.session?.projections || snapshot.phase !== 'ready') return;
+    // On boot and reconnect, validate tracked cold checkpoints once. A cached
+    // marker can lag the committed log after a Host exit. Read serially using
+    // the existing Session-scoped endpoint, and only consume the notice key.
+    const candidate = observed.find(({ id, watermarks }) => {
+      if (requested.has(id as SessionId)) return false;
+      const tracked = trackedBeforeRepair.has(id);
+      const row = snapshot.byId[id as SessionId];
+      return (!watermarks && (tracked || id === selected))
+        || (tracked && row?.running === false && id !== retained);
+    });
+    if (!candidate) return;
+    const id = candidate.id as SessionId;
+    const signal = repair.signal;
+    requested.add(id);
+    repairing = true;
+    void ctx.remote.session.projections({ sessionId: id }, signal).then(result => {
+      if (signal.aborted || !result.ok || result.value?.kind !== 'sequenced') return;
+      const value = result.value.values.workbenchNotifications;
+      if (valid(value)) reconcile(source.getSnapshot(), { id, watermarks: value });
+    }).catch(() => { /* Missing evidence is not a read acknowledgement. */ }).finally(() => {
+      if (signal.aborted) return;
+      repairing = false;
+      reconcile();
+    });
+  }
   let previous = source.getSnapshot();
+  ctx.effect(() => {
+    const offStatus = statuses.subscribe(() => reconcile());
+    const offPanel = panel?.subscribe(() => reconcile());
+    const visibility = () => reconcile();
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', visibility);
+    const offGeneration = generation?.subscribe(() => {
+      repair.abort(); repair = new AbortController(); requested.clear(); repairing = false;
+      trackedBeforeRepair = new Set(Object.keys(state.notificationCursors ?? {}));
+      reconcile();
+    });
+    reconcile();
+    // A hot Host registration has no history broadcast. Refresh the supported
+    // list to establish the first attached-session summary without altering it.
+    void ctx.sessions.refresh?.().catch(() => {});
+    return () => {
+      repair.abort(); offStatus(); offPanel?.(); offGeneration?.();
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', visibility);
+    };
+  });
   ctx.effect(() => source.subscribe(() => {
     const snapshot = source.getSnapshot();
+    reconcile(snapshot);
     // The host advances the list timestamp when it records a user message.
     // A newly loaded row is a baseline, not activity.
     const changed = snapshot.ids.filter(id => {

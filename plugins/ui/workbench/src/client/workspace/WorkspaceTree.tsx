@@ -1,3 +1,4 @@
+import { acknowledgeNotification, toggleNotificationUnread } from './notifications.js';
 import { goalMark, runningTaskSessions, taskGoal, type GoalMark } from './task-status.js';
 import { Glyph, type Icon } from './Glyph.js';
 import { ActivityList } from './ActivityList.js';
@@ -304,6 +305,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
     ...state,
     sessionProjects: Object.fromEntries(Object.entries(state.sessionProjects).filter(([id]) => !ids.has(id))),
     unread: state.unread?.filter(id => !ids.has(id)),
+    notificationCursors: Object.fromEntries(Object.entries(state.notificationCursors ?? {}).filter(([id]) => !ids.has(id))),
     sessions: Object.fromEntries(Object.entries(state.sessions).map(([project, group]) => [project, group.filter(id => !ids.has(id))])),
   }));
   const deleteEntry = (session: (typeof sessions.byId)[SessionId]): MenuEntry => ({
@@ -324,8 +326,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
     const session = sessions.byId[id];
     const destination = [{ id: ungrouped, label: t('ungrouped') },
       ...[...projects.values()].map(project => ({ id: String(project.workspaceId), label: project.title }))];
-    const setRead = () => save(state => ({ ...state,
-      unread: state.unread?.includes(id) ? state.unread.filter(item => item !== id) : [...(state.unread ?? []), id] }));
+    const setRead = () => save(state => toggleNotificationUnread(state, id));
     const shortcut = (command: string) => id === active ? commands.shortcut(command) : undefined;
     const link = commands.sessionLink(id);
     const entries: MenuEntry[] = [
@@ -365,7 +366,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
 
   const openChat = (id: SessionId) => {
     openSession(id);
-    if (tree.unread?.includes(id)) save(state => ({ ...state, unread: state.unread?.filter(item => item !== id) }));
+    save(state => acknowledgeNotification(state, id));
   };
   const rows = (project: string, depth: number) => (chatGroups.get(project) ?? [])
     .map(id => sessions.byId[id as SessionId])
@@ -374,7 +375,8 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
       const goal = taskGoal(sessions, session.id);
       return <SessionItem key={session.id} session={session} selected={session.id === active && onConversation}
         status={statuses.get(session.id)} running={runningTasks.has(session.id)} depth={depth} pinned={pins.has(session.id)} busy={pinning !== undefined}
-        unread={tree.unread?.includes(session.id) ?? false} goal={goalMark(goal)}
+        unread={tree.unread?.includes(session.id) ?? false}
+        goal={goalMark(goal, tree.unread?.includes(session.id) && tree.notificationCursors?.[session.id]?.goalPending)}
         requestGoal={goal === undefined && !activityOpen ? () => requestGoal(session.id) : undefined}
         scheduled={scheduledSessions.has(session.id)}
         dragProps={drag.row({ kind: 'session', id: session.id, parent: project })}
@@ -510,7 +512,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
   if (activityOpen) for (const [project, ids] of chatGroups) {
     for (const id of ids) projectNames.set(id, projects.get(project)?.title ?? t('ungrouped'));
   }
-  return <>{activityOpen && <ActivityList sessions={sessions} statuses={statuses} runningTasks={runningTasks} archived={archived} unread={tree.unread ?? []}
+  return <>{activityOpen && <ActivityList sessions={sessions} statuses={statuses} runningTasks={runningTasks} archived={archived} unread={tree.unread ?? []} notifications={tree.notificationCursors}
     active={onConversation ? active : undefined} projects={projectNames} scheduledSessions={scheduledSessions} open={openChat} preview={commands.replyPreview} requestGoal={requestGoal} t={t} />}
     <div hidden={activityOpen} ref={bindScrollerRef} className="wb-tree" aria-label={t('projects')} data-workbench-tree>
     {draft && nameSection(draft)}

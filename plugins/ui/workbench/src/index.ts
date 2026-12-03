@@ -10,11 +10,14 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import { contribution, service } from './remote.js';
 import type { WorkspaceSnapshot, WorkspaceSnapshotRequest } from './remote.js';
 import { deleteSession, finishSessionDeletions, pendingSessionDeletions } from './delete-session.js';
+import { notificationProjection } from './notification-projection.js';
 
 import { SshConnection } from './ssh.js';
 
+export type { WorkbenchNotifications } from './notification-types.js';
+
 export const name = 'dsh-workbench';
-export const inject = ['typert', 'sessionController', 'workingDirectory', 'sessionPersistence', 'agents', 'sessions', 'workspaceRegistry'];
+export const inject = ['typert', 'sessionController', 'workingDirectory', 'sessionPersistence', 'agents', 'sessions', 'workspaceRegistry', 'sessionProjections'];
 type SessionId = Parameters<Context['sessionController']['resolveAgent']>[0];
 
 export class WorkbenchSessions extends TypertRemoteService {
@@ -145,6 +148,8 @@ export class WorkbenchSessions extends TypertRemoteService {
 }
 
 export async function apply(ctx: Context): Promise<void> {
+  // register is owned by this plugin's fiber. Do not open sessions or read the handle here.
+  await ctx.sessionProjections.register(notificationProjection);
   new WorkbenchSessions(ctx);
   const lifetime = new AbortController();
   ctx.effect(() => () => lifetime.abort());

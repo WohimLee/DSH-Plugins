@@ -1,3 +1,5 @@
+import { readNotificationCursors, type NotificationCursor } from './notifications.js';
+
 export const defaultSection = 'section:projects';
 export const ungrouped = 'workbench:ungrouped';
 
@@ -11,6 +13,7 @@ export interface TreeState {
   sourceFolders?: Orders;
   projectPins?: string[];
   unread?: string[];
+  notificationCursors?: Record<string, NotificationCursor>;
   ungroupedInRecents?: boolean;
   ungroupedWorkspaceId?: string;
 }
@@ -51,6 +54,7 @@ export function readTree(value: unknown): TreeState {
     projectPins: readIds(value.projectPins),
     sourceFolders: readOrders(value.sourceFolders),
     unread: readIds(value.unread),
+    notificationCursors: readNotificationCursors(value.notificationCursors),
     ...(value.ungroupedInRecents === true ? { ungroupedInRecents: true } : {}),
     ...(typeof value.ungroupedWorkspaceId === 'string' ? { ungroupedWorkspaceId: value.ungroupedWorkspaceId } : {}),
     sessionProjects: isRecord(value.sessionProjects)

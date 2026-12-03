@@ -5,6 +5,7 @@ import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-clie
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SessionId, WorkspaceCommands } from './commands.js';
 import { tailDescription, SessionTail, visiblePendingKind } from './SessionTail.js';
+import type { NotificationCursor } from './notifications.js';
 
 type Translator = PropsLocale<'workbench'>['t'];
 type Chat = SessionListState['byId'][SessionId];
@@ -41,9 +42,9 @@ function ActivityRow({ chat, project, status, unread, running, active, scheduled
   </button>;
 }
 
-export function ActivityList({ sessions, statuses, runningTasks, archived, unread, active, projects, scheduledSessions, open, preview, requestGoal, t }: {
+export function ActivityList({ sessions, statuses, runningTasks, archived, unread, notifications, active, projects, scheduledSessions, open, preview, requestGoal, t }: {
   sessions: SessionListState; statuses: SessionStatusSnapshot; runningTasks: ReadonlySet<SessionId>; archived: ReadonlySet<SessionId>;
-  unread: readonly string[]; active?: SessionId; projects: ReadonlyMap<string, string>; scheduledSessions: ReadonlySet<string>;
+  unread: readonly string[]; notifications?: Record<string, NotificationCursor>; active?: SessionId; projects: ReadonlyMap<string, string>; scheduledSessions: ReadonlySet<string>;
   open: (id: SessionId) => void; preview: WorkspaceCommands['replyPreview']; requestGoal: (id: SessionId) => void; t: Translator;
 }) {
   const groups = new Map<string, Chat[]>();
@@ -68,9 +69,10 @@ export function ActivityList({ sessions, statuses, runningTasks, archived, unrea
       <h3>{label}</h3>
       {chats.map(chat => {
         const goal = taskGoal(sessions, chat.id);
+        const hasUnread = unread.includes(chat.id);
         return <ActivityRow key={chat.id} chat={chat} project={projects.get(chat.id) ?? t('ungrouped')}
-          status={statuses.get(chat.id)} running={runningTasks.has(chat.id)} unread={unread.includes(chat.id)}
-          goal={goalMark(goal)} requestGoal={goal === undefined ? () => requestGoal(chat.id) : undefined}
+          status={statuses.get(chat.id)} running={runningTasks.has(chat.id)} unread={hasUnread}
+          goal={goalMark(goal, hasUnread && notifications?.[chat.id]?.goalPending)} requestGoal={goal === undefined ? () => requestGoal(chat.id) : undefined}
           active={chat.id === active} scheduled={scheduledSessions.has(chat.id)} open={open} preview={preview} t={t} />;
       })}
     </section>)}

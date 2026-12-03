@@ -44,18 +44,25 @@ const recordMessage = async (id, text) => {
   return eventId;
 };
 async function setSubagentFixture(stage) {
-  const eventId = await recordMessage('subagent-fixture', stage);
+  return runActivityFixture('subagent-fixture', stage, 'subagent-status');
+}
+async function runActivityFixture(id, payload, reportFile) {
+  const eventId = await recordMessage(id, payload);
   const deadline = Date.now() + 10000;
   while (Date.now() < deadline) {
-    const report = await readFile(join(temp, 'activity.subagent-status'), 'utf8')
+    const report = await readFile(join(temp, `activity.${reportFile}`), 'utf8')
       .then(JSON.parse).catch(error => {
         if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
       });
-    if (report?.eventId === eventId) return report;
+    if (report?.eventId === eventId) {
+      assert.equal(report.error, undefined, `${id}: ${report.error}`);
+      return report;
+    }
     await new Promise(resolve => setTimeout(resolve, 50));
   }
-  throw new Error(`Subagent fixture did not acknowledge ${stage}`);
+  throw new Error(`${id} did not acknowledge ${payload}`);
 }
+const unreadTurn = request => runActivityFixture('unread-turn-fixture', JSON.stringify(request), 'unread-turn');
 async function startHost(port = '0', patch) {
   const child = spawn(process.execPath, [cli, 'web', ...(patch ? ['--patch', patch] : []), '--port', port, '--no-open'],
     { cwd: temp, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -114,6 +121,7 @@ async function saveFolderScreenshot(locator, name) {
 
 // Uses the shipped Forge bundle and live Git, never the synthetic remote.forgePanel probe.
 const realForgeOnly = process.argv.includes('--real-forge-large-diff');
+const unreadRecoveryOnly = process.argv.includes('--unread-recovery-only');
 async function prepareRealForgeFixture() {
   const cwd = join(temp, 'workspace');
   const git = (...args) => run('git', args, cwd);
@@ -254,7 +262,7 @@ async function checkGoalStatusOnly({ unreadOnly = false } = {}) {
   await page.getByRole('menuitem', { name: 'Mark as read', exact: true }).click();
   await page.mouse.move(900, 200);
   await unread.waitFor({ state: 'detached' });
-  await assertGoalLayout(beta, 'complete');
+  await goalMark(beta, 'complete').waitFor({ state: 'detached' });
   await setSubagentFixture('clear-goal');
   await marks.waitFor({ state: 'detached' });
 
@@ -276,6 +284,171 @@ async function checkGoalStatusOnly({ unreadOnly = false } = {}) {
     await page.emulateMedia({ colorScheme: 'dark' });
   }
   console.log('PASS paused, blocked, complete, active and absent Goal phases; manual unread and fixed pointer/keyboard action slots.');
+}
+
+async function checkUnreadRecovery() {
+  const tree = page.locator('[data-workbench-tree]');
+  const rail = page.locator('[data-workbench-rail]');
+  const homeButton = rail.getByRole('button', { name: 'Conversation', exact: true });
+  const plugins = rail.getByRole('button', { name: 'Plugins', exact: true });
+  const scheduled = rail.getByRole('button', { name: 'Scheduled', exact: true });
+  const betaId = 'workbench-test-beta', historyId = 'workbench-test-history';
+  const row = id => tree.locator(`[data-row-key="session:${id}"]`);
+  const beta = row(betaId), history = row(historyId);
+  const bell = page.getByRole('button', { name: 'View activity', exact: true });
+  const bellDot = bell.locator('.wb-status-unread');
+  const unread = row => row.getByRole('img', { name: 'Unread', exact: true });
+  const complete = row => goalMark(row, 'complete');
+  const open = async (target, title) => {
+    const label = target.getByRole('button', { name: title, exact: true });
+    await label.click();
+    await label.and(page.locator('[aria-current="true"]')).waitFor();
+    await page.mouse.move(900, 200);
+  };
+  const openBeta = () => open(beta, 'Workbench beta');
+  const openAlpha = () => open(row('workbench-test-alpha'), 'Workbench alpha');
+  const openHistory = () => open(history, 'Workbench history');
+  const chatReply = text => page.locator('[data-conversation-content]').getByText(text, { exact: true });
+  const menuMark = async (target, mark) => {
+    await target.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: `Mark as ${mark}`, exact: true }).click();
+    await page.mouse.move(900, 200);
+  };
+  const finish = async ({ sessionId = betaId, reply, completeGoal }, whileRunning) => {
+    const options = { sessionId, reply, completeGoal };
+    const started = await unreadTurn({ ...options, action: 'start' });
+    if (whileRunning) await whileRunning();
+    const ended = await unreadTurn({ ...options, action: 'finish' });
+    assert.equal(ended.turn, started.turn, 'fixture commits the matching terminal event');
+  };
+  const marks = async (label, ...expectations) => {
+    const states = await Promise.all(expectations.map(async ([name, locator, wanted]) => {
+      try { await locator.waitFor({ state: wanted ? 'visible' : 'detached', timeout: 5000 }); }
+      catch { return `${name} expected ${wanted ? 'present' : 'absent'}, got ${await locator.count()}`; }
+    }));
+    const findings = states.filter(Boolean);
+    console.log(`${findings.length ? 'FAIL' : 'PASS'} ${label}${findings.length ? ': ' + findings.join('; ') : ''}`);
+    if (findings.length) failures.push(`${label}: ${findings.join('; ')}`);
+  };
+  const failures = [];
+  const autoUnread = (label, target = beta) => marks(label, ['bell', bellDot, true], ['row unread', unread(target), true]);
+  const read = (label, target = beta) => marks(label, ['bell', bellDot, false], ['row unread', unread(target), false], ['Goal check', complete(target), false]);
+
+  if (!await beta.isVisible()) await tree.getByRole('button', { name: 'workspace', exact: true }).click();
+  await openHistory();
+  await chatReply('Historical Goal fixture reply').waitFor();
+  await openBeta();
+  await marks('existing completed Goal in Recents is not a new notification', ['historical Goal check', complete(history), false]);
+
+  await finish({ reply: 'Reply after switching to another chat' }, async () => {
+    await openAlpha();
+    await beta.getByRole('img', { name: 'Running', exact: true }).waitFor({ timeout: 8000 });
+    assert.equal(await bellDot.count(), 0, 'running alone does not mark the conversation unread');
+  });
+  await autoUnread('background response after switching to another chat');
+  // No read between the first two responses; the second completion cannot erase the first.
+  await finish({ reply: 'Second consecutive background reply' });
+  await autoUnread('consecutive background turns preserve unread');
+  await openBeta();
+  await chatReply('Second consecutive background reply').waitFor();
+  await read('opening and reading the background chat acknowledges unread');
+  await finish({ reply: 'Third background reply after acknowledgement' }, openAlpha);
+  await autoUnread('a later background turn re-arms unread after reading');
+  await openBeta();
+  await chatReply('Third background reply after acknowledgement').waitFor();
+  await read('opening clears the later unread');
+
+  for (const [label, button, panel] of [
+    ['Plugins', plugins, '[data-workbench-plugins-navigation]'],
+    ['Scheduled', scheduled, '[data-workbench-scheduled-navigation]'],
+  ]) {
+    const reply = `Reply while ${label} hides the selected chat`;
+    await finish({ reply }, async () => {
+      await button.click();
+      await page.locator(panel).waitFor();
+      await tree.waitFor({ state: 'hidden' });
+    });
+    await homeButton.click();
+    await tree.waitFor();
+    await autoUnread(`${label} completion counts even when the host retains the selected chat`);
+    // Opening the other chat after checking Home ensures the next test starts clean.
+    await openBeta();
+    await chatReply(reply).waitFor();
+    await read(`${label} unread can be acknowledged`);
+  }
+
+  // Active Goal in another chat, manually unread before completion; leave Home
+  // so the tree and its projection consumers cannot observe the transition.
+  await setSubagentFixture(`clear-goal:${historyId}`);
+  await setSubagentFixture(`start-goal:${historyId}`);
+  await menuMark(history, 'unread');
+  await autoUnread('manual Recents unread predates the new Goal completion', history);
+  await finish({ sessionId: historyId, reply: 'New Recents Goal completion', completeGoal: true }, async () => {
+    await scheduled.click();
+    await tree.waitFor({ state: 'hidden' });
+  });
+  await homeButton.click();
+  await tree.waitFor();
+  await marks('new Goal while panel is hidden and chat already unread', ['bell', bellDot, true],
+    ['Recents unread', unread(history), true], ['Recents Goal check', complete(history), true]);
+  await bell.click();
+  const activity = page.locator('[data-workbench-activity-list]');
+  const historyActivity = activity.getByRole('button', { name: /Workbench history/ });
+  await historyActivity.waitFor();
+  await marks('new Goal and unread agree in Activity', ['Activity unread', unread(historyActivity), true],
+    ['Activity Goal check', complete(historyActivity), true]);
+  await historyActivity.click();
+  await chatReply('New Recents Goal completion').waitFor();
+  await marks('opening from Activity clears both indicators', ['Activity Goal check', complete(historyActivity), false],
+    ['Activity unread', unread(historyActivity), false], ['bell', bellDot, false]);
+  await bell.click();
+  await openBeta();
+  await menuMark(history, 'unread');
+  await autoUnread('manual unread still produces the normal blue dot', history);
+  await marks('manual unread cannot re-light a consumed Goal', ['Recents Goal check', complete(history), false]);
+  await menuMark(history, 'read');
+  await finish({ sessionId: historyId, reply: 'Ordinary reply after the Goal was read' });
+  await autoUnread('an ordinary later reply is unread', history);
+  await marks('the ordinary reply cannot re-light a consumed Goal', ['Recents Goal check', complete(history), false]);
+  await openHistory();
+  await chatReply('Ordinary reply after the Goal was read').waitFor();
+  await read('the later Recents reply clears normally', history);
+
+  await openBeta();
+  await setSubagentFixture('start-goal');
+  await finish({ reply: 'Goal finished while its chat is visible', completeGoal: true });
+  await chatReply('Goal finished while its chat is visible').waitFor();
+  await openAlpha();
+  await read('a foreground Goal completion is already seen, not a persistent history badge');
+
+  await plugins.click();
+  const enabled = page.getByRole('switch', { name: /^Enable (?:DSH Workbench|dsh-workbench)$/ });
+  const beforeToggleNavigations = navigations;
+  await enabled.click();
+  await rail.waitFor({ state: 'detached' });
+  await finish({ reply: 'Reply while Workbench is unmounted' });
+  await enabled.and(page.locator('[aria-checked="false"]')).click();
+  await rail.waitFor();
+  assert.equal(navigations, beforeToggleNavigations, 'Workbench remount must not reload the page');
+  if (await plugins.getAttribute('aria-current') === 'page') await homeButton.click();
+  await tree.waitFor();
+  await autoUnread('hot remount reconciles a full turn missed while Workbench was disabled');
+  await openBeta();
+  await chatReply('Reply while Workbench is unmounted').waitFor();
+  await read('reading after hot remount also suppresses the old Goal check');
+  await openAlpha();
+
+  // Destroy the client/WebSocket while keeping this browser origin and isolated
+  // Host. Both lifecycle transitions happen before the browser reconnects.
+  await page.goto('about:blank');
+  await finish({ reply: 'Reply with no browser connected' });
+  await page.goto(host.url);
+  await tree.waitFor();
+  await autoUnread('reconnecting after a complete offline turn recovers unread');
+  await openBeta();
+  await chatReply('Reply with no browser connected').waitFor();
+  await read('reading after reconnect acknowledges without restoring Goal history');
+  if (failures.length) throw new Error(`Unread recovery regressions (${failures.length}):\n${failures.join('\n')}`);
 }
 
 async function checkRealForgeLargeDiff() {
@@ -318,7 +491,7 @@ try {
   const files = await run('tar', ['-tzf', artifact]);
   for (const file of ['lib/index.js', 'lib/client.js', 'lib/client/index.d.ts', 'cordis.patch.yml', 'README.md']) assert.ok(files.includes(`package/${file}`), `${file} missing`);
   assert.doesNotMatch(files, /node_modules\/|auth\.json/);
-  const probe = await createProbe(temp, runtimeVersion);
+  const probe = await createProbe(temp, runtimeVersion, { unreadRecoveryOnly });
   await run('pnpm', ['--config.ignore-scripts=true', 'pack', '--pack-destination', temp], probe);
   await command(['plugin', '--profile', 'web', 'add', join(temp, 'dsh-workbench-probe-0.0.0.tgz'), artifact]);
   const config = await command(['--profile', 'web', '--dump-config']);
@@ -339,6 +512,8 @@ try {
     deviceScaleFactor: process.env.DSH_TEST_ARTIFACTS ? 2 : 1,
   });
   await page.addInitScript(() => {
+    // The offline fixture deliberately destroys the client on an opaque origin.
+    if (location.origin === 'null') return;
     const key = 'dsh-workbench:workspace-tree:v1';
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
       sections: [{ id: 'section:projects', title: 'Previously renamed section' }],
@@ -381,6 +556,10 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.argv.includes('--panel-menu-only')) {
     await checkPanelMenu(page);
+    assert.deepEqual(errors, []);
+  } else if (unreadRecoveryOnly) {
+    console.log(`DSH: ${runtimeVersion}; Browser: ${browser.version()}; Artifact: ${artifact}`);
+    await checkUnreadRecovery();
     assert.deepEqual(errors, []);
   } else if (process.argv.includes('--goal-status-only') || process.argv.includes('--goal-unread-only')) {
     await checkGoalStatusOnly({ unreadOnly: process.argv.includes('--goal-unread-only') });
@@ -2834,6 +3013,7 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   assert.ok(await bellUnread.isVisible(), 'child completion does not clear manual unread');
   await betaUnread.waitFor();
   await assertGoalLayout(beta, 'paused', betaUnread);
+  await openSummarySession(alpha, 'Workbench alpha', 'workbench-test-alpha');
   await setSubagentFixture('complete-goal');
   await pausedGoal.waitFor({ state: 'detached' });
   await assertGoalLayout(beta, 'complete', betaUnread);
@@ -2843,34 +3023,34 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await page.mouse.move(900, 200);
   await bellUnread.waitFor({ state: 'detached' });
   await betaUnread.waitFor({ state: 'detached' });
-  await assertGoalLayout(beta, 'complete');
+  await goalMark(beta, 'complete').waitFor({ state: 'detached' });
   await setSubagentFixture('clear-goal');
   await goalBar.waitFor({ state: 'detached' });
   await beta.locator(goalSelector).waitFor({ state: 'detached' });
   await assertSummaryClosed('subagent completion must not reopen a closed dock');
 
-  // Independently exercise native completion unread, with no Mark as unread action.
+  // Independently exercise automatic completion unread, with no Mark as unread action.
+  await openSummarySession(beta, 'Workbench beta', 'workbench-test-beta');
   await setSubagentFixture('pause-goal');
   await pausedGoal.waitFor();
   await openSummarySession(alpha, 'Workbench alpha', 'workbench-test-alpha');
   await pausedGoal.waitFor({ state: 'detached' });
   await bellUnread.waitFor({ state: 'detached' });
-  await recordMessage('running-fixture', 'running');
+  const summaryGoalTurn = { sessionId: 'workbench-test-beta', reply: 'Background Goal fixture reply' };
+  await unreadTurn({ ...summaryGoalTurn, action: 'start' });
   await spinner.waitFor();
   assert.equal(await bellUnread.count(), 0, 'background work has not finished yet');
-  await recordMessage('running-fixture', 'idle');
+  await unreadTurn({ ...summaryGoalTurn, action: 'finish', completeGoal: true });
   await spinner.waitFor({ state: 'detached' });
   await bellUnread.waitFor();
   await betaUnread.waitFor();
-  await assertGoalLayout(beta, 'paused', betaUnread);
-  await setSubagentFixture('complete-goal');
   await assertGoalLayout(beta, 'complete', betaUnread);
   assert.ok(await bellUnread.isVisible(), 'the background Goal update does not read the completed turn');
   await openSummarySession(beta, 'Workbench beta', 'workbench-test-beta');
   await page.mouse.move(900, 200);
   await bellUnread.waitFor({ state: 'detached' });
   await betaUnread.waitFor({ state: 'detached' });
-  await assertGoalLayout(beta, 'complete');
+  await goalMark(beta, 'complete').waitFor({ state: 'detached' });
   await setSubagentFixture('clear-goal');
   await beta.locator(goalSelector).waitFor({ state: 'detached' });
   await summaryButton.click();
@@ -3135,9 +3315,10 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   const coldControlUnread = alpha.getByRole('img', { name: 'Unread', exact: true });
   await bellUnread.waitFor({ state: 'detached' });
   await setSubagentFixture('pause-goal');
-  await recordMessage('running-fixture', 'running');
+  const coldGoalTurn = { sessionId: 'workbench-test-beta', reply: 'Background reply before cold Host restart' };
+  await unreadTurn({ ...coldGoalTurn, action: 'start' });
   await spinner.waitFor();
-  await recordMessage('running-fixture', 'idle');
+  await unreadTurn({ ...coldGoalTurn, action: 'finish' });
   await spinner.waitFor({ state: 'detached' });
   await bellUnread.waitFor();
   await betaUnread.waitFor();
@@ -3170,7 +3351,7 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await page.mouse.move(900, 200);
   await bellUnread.waitFor({ state: 'detached' });
   await betaUnread.waitFor({ state: 'detached' });
-  await assertGoalLayout(beta, 'complete');
+  await goalMark(beta, 'complete').waitFor({ state: 'detached' });
   await setSubagentFixture('clear-goal');
   await beta.locator(goalSelector).waitFor({ state: 'detached' });
   console.log('PASS cold restart restores ordinary unread plus a paused Goal beside background unread, without opening Beta.');
@@ -3730,7 +3911,11 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await exercisePendingInteraction(recentsRow, mixedTitle, 'plan-review', { goalPhase: 'blocked', surface: 'recents' });
   await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
   await recentGoalStage('complete-goal');
-  await assertGoalLayout(recentsRow, 'complete', recentClock);
+  await assertGoalLayout(recentsRow, 'complete', recentUnread);
+  await recentsRow.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as read', exact: true }).click();
+  await page.mouse.move(900, 200);
+  await goalMark(recentsRow, 'complete').waitFor({ state: 'detached' });
   await recentGoalStage('clear-goal');
   await recentsRow.locator(goalSelector).waitFor({ state: 'detached' });
   await recentClock.waitFor();
@@ -3783,6 +3968,11 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
     DSH_TEST_BROWSER_EXECUTABLE: process.env.DSH_TEST_BROWSER_EXECUTABLE,
   });
   console.log(timelineOutput.trim());
+  console.log((await run(process.execPath, [fileURLToPath(import.meta.url), '--unread-recovery-only'], directory, {
+    ...env, DSH_TEST_ARTIFACT: artifact, DSH_TEST_CLI: cli,
+    DSH_TEST_ARTIFACTS: process.env.DSH_TEST_ARTIFACTS ? resolve(process.env.DSH_TEST_ARTIFACTS, 'unread-recovery') : undefined,
+    DSH_TEST_BROWSER_EXECUTABLE: process.env.DSH_TEST_BROWSER_EXECUTABLE,
+  })).trim());
   console.log((await run(process.execPath, [fileURLToPath(import.meta.url), '--real-forge-large-diff'], directory, {
     ...env, DSH_TEST_ARTIFACT: artifact, DSH_TEST_CLI: cli,
     DSH_TEST_ARTIFACTS: process.env.DSH_TEST_ARTIFACTS,
