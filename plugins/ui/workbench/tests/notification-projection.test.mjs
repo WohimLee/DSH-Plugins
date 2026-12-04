@@ -26,8 +26,8 @@ const goalChange = (operation, phase, revision = 1) => ({
 const view = projection.wire.view;
 const append = { surfaceOp: 'append' };
 
-function fold() {
-  let state = projection.init();
+function fold(inherited = 0) {
+  let state = projection.init(undefined, inherited);
   let seq = 0;
   return {
     get state() { return state; },
@@ -71,6 +71,19 @@ test('reply advances at the durable successful turn end, not at start or assista
   assert.deepEqual(f.summary, notified);
   const second = finish(f, 2);
   assert.deepEqual(f.summary, { ...none, reply: second, replyAt: 0 });
+});
+
+test('inherited completed replies and Goals do not notify the fork', () => {
+  const f = fold(6);
+  start(f);
+  f.event('assistant/message', assistant(1, 1, [text('Inherited reply')]), append);
+  finish(f);
+  f.event('goal/change', goalChange('complete', 'complete'));
+  assert.deepEqual(f.summary, none);
+  start(f, 2);
+  f.event('assistant/message', assistant(2, 1, [text('First reply in the fork')]), append);
+  const reply = finish(f, 2);
+  assert.deepEqual(f.summary, { ...none, reply, replyAt: 0 });
 });
 
 test('only a final-step visible answer counts; tools, thinking, attempts, and rewrites do not', () => {

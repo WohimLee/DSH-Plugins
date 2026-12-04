@@ -79,6 +79,12 @@ export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<
   const generation = (ctx.get?.('connection') as { generation?: HostObservable<unknown> } | undefined)?.generation;
   type SessionList = ReturnType<typeof source.getSnapshot>;
   type SessionId = SessionList['ids'][number];
+  const observedSince = Date.now();
+  const visibleIntervals = new Map<string, { from: number; until: number }>();
+  const timing = { observedSince, wasVisible(id: string, at: number) {
+    const interval = visibleIntervals.get(id);
+    return interval !== undefined && at >= interval.from && at < interval.until;
+  } };
   let visibleSession: SessionId | undefined;
   let visibleSince: number | undefined;
   const valid = (value: WorkbenchNotifications | undefined): value is WorkbenchNotifications => !!value
@@ -96,8 +102,12 @@ export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<
     // Only Workbench open/read actions do; the current visible interval is
     // used to suppress alerts for commits actually made while viewing it.
     if (visibleSession !== selected) {
+      const now = Date.now();
+      if (visibleSession !== undefined && visibleSince !== undefined) {
+        visibleIntervals.set(visibleSession, { from: visibleSince, until: now });
+      }
       visibleSession = selected;
-      visibleSince = selected === undefined ? undefined : Date.now();
+      visibleSince = selected === undefined ? undefined : now;
     }
     const native = statuses.getSnapshot();
     const observed: NotificationObservation[] = [];
@@ -105,27 +115,38 @@ export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<
       const row = snapshot.byId[id];
       if (!row || row.origin === 'subagent') continue;
       const projection = snapshot.projectionsBySession?.[id];
-      const value = projection?.state === 'migration-required' ? undefined
-        : projection?.values.workbenchNotifications ?? row.projectionValues?.workbenchNotifications;
-      const fetched = extra?.id === id ? extra.watermarks : undefined;
-      const watermarks = valid(value) ? fetched ? {
-        reply: Math.max(value.reply, fetched.reply), replyAt: value.reply >= fetched.reply ? value.replyAt : fetched.replyAt,
-        goal: Math.max(value.goal, fetched.goal), goalAt: value.goal >= fetched.goal ? value.goalAt : fetched.goalAt,
-      } : value : fetched;
-      observed.push({ id, watermarks, nativeUnread: native.get(id)?.completionUnread });
+      const values = projection?.state === 'migration-required' ? [] : [
+        projection?.values.workbenchNotifications, row.projectionValues?.workbenchNotifications,
+        extra?.id === id ? extra.watermarks : undefined,
+      ];
+      // A previously ready projection can lag the row summary (or vice versa).
+      // Choose each committed position with its own timestamp.
+      let watermarks: WorkbenchNotifications | undefined;
+      for (const value of values) {
+        if (!valid(value)) continue;
+        if (!watermarks) { watermarks = value; continue; }
+        const reply = value.reply > watermarks.reply ? value : watermarks;
+        const goal = value.goal > watermarks.goal ? value : watermarks;
+        watermarks = { reply: reply.reply, replyAt: reply.replyAt, goal: goal.goal, goalAt: goal.goalAt };
+      }
+      observed.push({ id, watermarks });
     }
-    store.update(s => reconcileNotifications(s, observed, selected, visibleSince));
+    store.update(s => reconcileNotifications(s, observed, selected, visibleSince, timing));
     if (repairing || !ctx.remote?.session?.projections || snapshot.phase !== 'ready') return;
     // On boot and reconnect, validate tracked cold checkpoints once. A cached
     // marker can lag the committed log after a Host exit. Read serially using
     // the existing Session-scoped endpoint, and only consume the notice key.
-    const candidate = observed.find(({ id, watermarks }) => {
-      if (requested.has(id as SessionId)) return false;
-      const tracked = trackedBeforeRepair.has(id);
-      const row = snapshot.byId[id as SessionId];
-      return (!watermarks && (tracked || id === selected))
-        || (tracked && row?.running === false && id !== retained);
-    });
+    // A genuinely new background row can lack even its first checkpoint.
+    // Native completion is only a hint to request exact data, never proof.
+    const candidate = observed.find(({ id, watermarks }) => !watermarks
+      && !requested.has(id as SessionId) && native.get(id as SessionId)?.completionUnread)
+      ?? observed.find(({ id, watermarks }) => {
+        if (requested.has(id as SessionId)) return false;
+        const tracked = trackedBeforeRepair.has(id);
+        const row = snapshot.byId[id as SessionId];
+        return (!watermarks && (tracked || id === selected))
+          || (tracked && row?.running === false && id !== retained);
+      });
     if (!candidate) return;
     const id = candidate.id as SessionId;
     const signal = repair.signal;

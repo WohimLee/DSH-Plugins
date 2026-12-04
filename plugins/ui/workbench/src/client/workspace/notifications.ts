@@ -5,12 +5,11 @@ export interface NotificationCursor {
   reply?: number;
   goal?: number;
   goalPending?: true;
-  nativeSeen?: true;
+  readAt?: number;
 }
 export interface NotificationObservation {
   id: string;
   watermarks?: WorkbenchNotifications;
-  nativeUnread?: boolean;
 }
 
 export function validWatermark(value: unknown): value is number {
@@ -25,20 +24,21 @@ export function readNotificationCursors(value: unknown): Record<string, Notifica
     if (validWatermark(cursor.reply)) next.reply = cursor.reply;
     if (validWatermark(cursor.goal)) next.goal = cursor.goal;
     if (cursor.goalPending === true && next.goal !== undefined && next.goal >= 0) next.goalPending = true;
-    if (cursor.nativeSeen === true) next.nativeSeen = true;
+    if (validWatermark(cursor.readAt) && cursor.readAt >= 0) next.readAt = cursor.readAt;
     return Object.keys(next).length ? [[id, next]] : [];
   }));
 }
 
-export function acknowledgeNotification(state: TreeState, id: string): TreeState {
+export function acknowledgeNotification(state: TreeState, id: string, at = Date.now()): TreeState {
   const cursors = state.notificationCursors;
   const cursor = cursors?.[id];
   const unread = state.unread;
-  if (!cursor?.goalPending && !unread?.includes(id)) return state;
+  const readAt = Math.max(cursor?.readAt ?? -1, at);
+  if (cursor?.readAt === readAt && !cursor.goalPending && !unread?.includes(id)) return state;
   const { goalPending: _discard, ...seen } = cursor ?? {};
   return { ...state,
-    unread: unread?.filter(value => value !== id),
-    ...(cursor?.goalPending ? { notificationCursors: { ...cursors, [id]: seen } } : {}),
+    ...(unread?.includes(id) ? { unread: unread.filter(value => value !== id) } : {}),
+    notificationCursors: { ...cursors, [id]: { ...seen, readAt } },
   };
 }
 
@@ -46,38 +46,40 @@ export function toggleNotificationUnread(state: TreeState, id: string): TreeStat
   return state.unread?.includes(id) ? acknowledgeNotification(state, id) : { ...state, unread: [...(state.unread ?? []), id] };
 }
 
+interface NotificationTiming {
+  observedSince: number;
+  wasVisible?(id: string, at: number): boolean;
+}
+
 export function reconcileNotifications(state: TreeState, observations: Iterable<NotificationObservation>,
-  visibleSession?: string, visibleSince?: number): TreeState {
+  visibleSession?: string, visibleSince?: number, timing?: NotificationTiming): TreeState {
   const unread = new Set(state.unread);
   let nextCursors: Record<string, NotificationCursor> | undefined;
   let unreadChanged = false;
-  for (const { id, watermarks, nativeUnread } of observations) {
+  for (const { id, watermarks } of observations) {
+    if (!watermarks) continue;
     const previous = state.notificationCursors?.[id];
-    const reply = watermarks ? Math.max(watermarks.reply, previous?.reply ?? -1) : previous?.reply;
-    const goal = watermarks ? Math.max(watermarks.goal, previous?.goal ?? -1) : previous?.goal;
-    const nativeSeen = nativeUnread === undefined || (nativeUnread && watermarks === undefined)
-      ? previous?.nativeSeen : nativeUnread ? true : undefined;
-    const newReply = reply !== undefined && previous?.reply !== undefined && reply > previous.reply;
-    const newGoal = goal !== undefined && previous?.goal !== undefined && goal > previous.goal;
-    // Bootstrap a native notice only when the Host can confirm a committed
-    // reply. In particular, a running edge without any history is not a reply.
-    const nativeBootstrap = nativeUnread && !previous?.nativeSeen
-      && previous?.reply === undefined && reply !== undefined && reply >= 0;
-    // A commit made behind another panel is still unread even if its frame or
-    // delayed recovery snapshot arrives after the user has returned to Home.
-    const wasBackground = (at: number | undefined) => id !== visibleSession
-      || (visibleSince !== undefined && at !== undefined && at >= 0 && at < visibleSince);
-    const newUnreadGoal = newGoal && wasBackground(watermarks?.goalAt);
-    if ((newUnreadGoal || ((newReply || nativeBootstrap) && wasBackground(watermarks?.replyAt))) && !unread.has(id)) {
+    const reply = Math.max(watermarks.reply, previous?.reply ?? -1);
+    const goal = Math.max(watermarks.goal, previous?.goal ?? -1);
+    // The unsequenced native running edge may arrive separately, be absent,
+    // or refer to a failed run. A first successful commit made during this
+    // observer's lifetime is itself evidence; older first values are baselines.
+    const firstReply = previous?.reply === undefined && reply >= 0
+      && timing !== undefined && watermarks.replyAt >= timing.observedSince;
+    const newReply = firstReply || (previous?.reply !== undefined && reply > previous.reply);
+    const newGoal = previous?.goal !== undefined && goal > previous.goal;
+    const shouldNotify = (at: number) => at > (previous?.readAt ?? -1)
+      && !timing?.wasVisible?.(id, at)
+      && (id !== visibleSession || (visibleSince !== undefined && at < visibleSince));
+    const newUnreadGoal = newGoal && shouldNotify(watermarks.goalAt);
+    if ((newUnreadGoal || (newReply && shouldNotify(watermarks.replyAt))) && !unread.has(id)) {
       unread.add(id);
       unreadChanged = true;
     }
     const goalPending = newGoal ? newUnreadGoal || undefined : previous?.goalPending;
-    if (reply !== previous?.reply || goal !== previous?.goal || nativeSeen !== previous?.nativeSeen || goalPending !== previous?.goalPending) {
+    if (reply !== previous?.reply || goal !== previous?.goal || goalPending !== previous?.goalPending) {
       nextCursors ??= { ...state.notificationCursors };
-      const next: NotificationCursor = { reply, goal, nativeSeen, goalPending };
-      if (reply === undefined && goal === undefined && !nativeSeen && !goalPending) delete nextCursors[id];
-      else nextCursors[id] = next;
+      nextCursors[id] = { ...previous, reply, goal, goalPending };
     }
   }
   if (!nextCursors && !unreadChanged) return state;

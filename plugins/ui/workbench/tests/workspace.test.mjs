@@ -119,3 +119,42 @@ test('live user activity advances only the affected chat within its pin group an
     else delete globalThis.localStorage;
   }
 });
+
+
+test('first replies use both list and exact projections without treating native completion as a reply', async () => {
+  const effects = [];
+  const observable = initial => {
+    let value = initial;
+    const listeners = new Set();
+    return { getSnapshot: () => value, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+      publish(next) { value = next; for (const fn of listeners) fn(); } };
+  };
+  const list = observable({ phase: 'ready', ids: [], byId: {} });
+  const statuses = observable(new Map());
+  const calls = [];
+  const value = (reply, replyAt) => ({ workbenchNotifications: { reply, replyAt, goal: -1, goalAt: -1 } });
+  const ctx = { sessions: { list }, uiSession: { sessionStatus: statuses }, remote: { session: {
+    async projections({ sessionId }, signal) {
+      calls.push(sessionId);
+      assert.equal(signal.aborted, false);
+      return { ok: true, value: { kind: 'sequenced', values: value(27, Date.now()) } };
+    },
+  } }, effect(run) { effects.push(run()); } };
+  try {
+    const store = createTreeStore(ctx);
+    const ids = ['fresh-row', 'missing-key', 'old-failure'];
+    list.publish({ phase: 'ready', ids, byId: {
+      'fresh-row': { id: 'fresh-row', projectionValues: value(19, Date.now()) },
+      'missing-key': { id: 'missing-key' },
+      'old-failure': { id: 'old-failure', projectionValues: value(9, Date.now() - 60_000) },
+    }, projectionsBySession: { 'fresh-row': { state: 'ready', values: value(-1, -1) } } });
+    assert.deepEqual(store.getSnapshot().unread, ['fresh-row']);
+    statuses.publish(new Map(ids.map(id => [id, { completionUnread: true }])));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['missing-key']);
+    assert.deepEqual(store.getSnapshot().unread, ['fresh-row', 'missing-key']);
+    assert.equal(store.getSnapshot().notificationCursors['missing-key'].reply, 27);
+  } finally {
+    for (const dispose of effects.reverse()) dispose();
+  }
+});
