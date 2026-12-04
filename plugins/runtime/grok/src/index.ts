@@ -334,6 +334,7 @@ export function apply(ctx: Context): void {
     return {
       account: { id, label, state: connection ? 'connected' : result.status, modelCount: connection?.models.length ?? 0 },
       connection,
+      readUnavailable: result.status === 'unavailable',
     };
   }
 
@@ -353,7 +354,10 @@ export function apply(ctx: Context): void {
         nextAccounts.set(item.account.id, item.account);
         if (item.connection) nextActive.set(accountRoute(item.account.id), item.connection);
       }
-      return publish(nextAccounts, nextActive);
+      const next = publish(nextAccounts, nextActive);
+      // Retaining a validated route does not mean this catalog read succeeded.
+      return loaded.some(item => item && 'readUnavailable' in item && item.readUnavailable)
+        ? { ...next, error: 'unavailable' } : next;
     } catch {
       return view('storage');
     }

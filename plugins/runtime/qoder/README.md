@@ -6,6 +6,7 @@
 
 - **原生行为**。DSH 从宿主模型目录提供会话选模，并负责工具审批、执行和对话持久化。
 - **接入方式**。通过 `ctx.llm.registerAdapter` 为可用的 CLI 登录或账号新增 `qoder`、`qoder-account-<id>` 路由。账号失去可用模型时从目录撤回其路由。通过 `settings.section` 提供独立设置，并以 `id: 'qoder'` 向 Model Picker 的 `modelPicker.connections` 贡献连接卡片。 [Host 入口](src/index.ts) · [客户端注册](src/client/index.tsx)
+- **管理页刷新合同**。连接卡片顶层可选 `refreshState` 以 `revision: owner.refresh`（初次可为 0）报告 `pending → success/error`，读取状态不占用仅表示账号修改的 `connection.busy`。旧请求不能覆盖新刷新代次。传输／权限失败或读取超过 20 秒时报告失败、保留旧快照，超时后同代次迟到响应无效。有效账号列表仍权威应用增删与成功字段，仅同 provider 的暂时 `unavailable` 可沿用旧快照；`authFailed` 或已成功更换令牌的目标账号不沿用旧连接或身份。有效空账号、未绑定、缺少 CLI 或无可选模型可以是成功读取，但不表示已连接。组件生命周期中从未观察到已连接的默认 CLI（`qoder` 且 `browserLogin=true`）返回 `authFailed` 时，仅表示未登录发现，不让隐藏未配置连接阻塞 PAT 账号刷新；一旦观察到默认已连接，后续认证失败持续计为错误，刷新不清除此证据。旧版 Model Picker 可忽略此字段，独立设置入口保留。
 - **验证证据**。在 Desktop `0.2.2-rc.5` 已实测从管理页授权并自动加载可用模型。真实 CLI 登录推理和 PAT 模拟验证见[验证记录](#验证)与 [plugin.meta.json](plugin.meta.json)。
 
 ## 安装和使用

@@ -12,6 +12,7 @@ import { contribution } from '../remote.js';
 import { Picker } from './picker.js';
 import { messages } from './messages.js';
 import { ModelManagement } from './management.js';
+import { createManagementCache } from './management-cache.js';
 import { ManagementIcon } from './icons.js';
 import { managementStyles } from './management-styles.js';
 
@@ -26,6 +27,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     footer?: string;
     action: string;
     details: ReactNode;
+    refreshState?: { revision: number; phase: 'pending' | 'success' | 'error' | 'unsupported' };
     removeConnection?: () => Promise<boolean>;
     hasExternalConnection?: boolean;
     connection?: {
@@ -72,10 +74,16 @@ function register(ctx: Context): void {
   });
   const panelId = key as MainPanelId;
   const label = ctx.locale.bind('modelPicker');
+  // Bound to this Host/remote binding, never persisted to disk or shared across profiles.
+  const cache = createManagementCache();
+  ctx.on('connection/reset', () => cache.clear());
+  ctx.effect(() => ctx.remote.$on('llm/adapters-updated', () => cache.invalidateUsage()));
+  ctx.effect(() => ctx.remote.$on('llm/models-updated', () => cache.invalidateUsage()));
+  ctx.effect(() => () => cache.clear());
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: panelId, locale: 'modelPicker',
     children: { 'modelPicker.connections': { kind: 'list', scope: 'root' } },
-  }, props => <ModelManagement {...props} ctx={ctx} language={ctx.locale.getSnapshot().active} />));
+  }, props => <ModelManagement {...props} ctx={ctx} cache={cache} language={ctx.locale.getSnapshot().active} />));
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist', id: panelId, label: () => label('management'), order: 10,
   }, ({ size }) => <ManagementIcon name="cable" size={size} />));

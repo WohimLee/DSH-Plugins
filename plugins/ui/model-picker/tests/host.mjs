@@ -635,6 +635,9 @@ globalThis.fetch = async (input, options = {}) => {
   assert.deepEqual(await detailUsage.getByRole('combobox', { name: 'Qoder account' }).selectOption({ label: workLabel }), [workRoute]);
   await management.getByRole('button', { name: 'Refresh connections', exact: true }).click();
   await detailUsage.getByRole('button', { name: 'Qoder usage' }).getByText('Plan · 240 / 300 Credits left', { exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector('.dsh-model-refresh-status')?.getAttribute('data-phase') !== 'loading');
+  assert.equal(await management.locator('.dsh-model-refresh-status').getAttribute('data-phase'), 'success',
+    `a normal Qoder refresh must finish after its own models-updated events and selected Usage: ${await management.locator('.dsh-model-refresh-status').textContent()}`);
   await qoderDetailAccounts.getByRole('group', { name: personalLabel, exact: true }).waitFor();
   if (process.env.DSH_TEST_ARTIFACTS) {
     await management.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'qoder-account-identities.png') });
@@ -765,6 +768,9 @@ globalThis.fetch = async (input, options = {}) => {
   await browse.press('ArrowRight');
   await providerSearch.waitFor();
   assert.equal(await providerSearch.getAttribute('placeholder'), 'Search…');
+  // ArrowRight schedules search focus in rAF. Visibility is not that commit:
+  // the surface can already be visible from the preceding mouse interaction.
+  await page.waitForFunction(() => document.activeElement?.matches('[data-dsh-model-picker] input[type="search"]'));
   await providerSearch.press('ArrowDown');
   const firstProvider = provider('DeepSeek');
   assert.ok(await firstProvider.evaluate(node => node === document.activeElement));

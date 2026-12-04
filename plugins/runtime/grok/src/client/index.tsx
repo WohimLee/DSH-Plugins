@@ -64,6 +64,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     details: ReactNode;
     removeConnection?: () => Promise<boolean>;
     hasExternalConnection?: boolean;
+    refreshState?: { revision: number; phase: 'pending' | 'success' | 'error' | 'unsupported' };
   }
   interface ModelPickerConnectionsOwner {
     renderCard?: (card: ModelPickerConnectionCard) => ReactNode;
@@ -161,6 +162,38 @@ function GrokDesktop({ ctx, t, refresh }: PropsLocale<'grokConnection'> & { ctx:
   </div>;
 }
 
+const readTimeout = new Error('Connection read timed out');
+
+async function readWithDeadline<T>(request: Promise<T>, signal: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop = () => {};
+  try {
+    return await Promise.race([request, new Promise<never>((_, reject) => {
+      const abort = () => { clearTimeout(timer); reject(signal.reason); };
+      if (signal.aborted) { abort(); return; }
+      signal.addEventListener('abort', abort, { once: true });
+      stop = () => signal.removeEventListener('abort', abort);
+      timer = setTimeout(() => reject(readTimeout), 20_000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+    stop();
+  }
+}
+
+function readFailed(view: ConnectionView): boolean {
+  return !!view.error || view.state === 'unavailable' || view.state === 'unauthorized'
+    || view.accounts.some(account => account.state === 'unavailable' || account.state === 'unauthorized');
+}
+
+function mergeRead(previous: ConnectionView | null, next: ConnectionView): ConnectionView {
+  // Membership, successful fields and authentication failures are authoritative.
+  // Never retain a removed account or another account's identity on read failure.
+  const accounts = next.accounts.map(account => account.state === 'unavailable'
+    ? previous?.accounts.find(old => old.id === account.id) ?? account : account);
+  return { ...next, accounts, ...(readFailed(next) && { error: next.error ?? 'unavailable' }) };
+}
+
 function GrokConnection({ ctx, t, renderCard, refresh = 0 }:
   PropsLocale<'grokConnection'> & { ctx: Context } & ModelPickerConnectionsOwner) {
   const [view, setView] = useState<ConnectionView | null>(null);
@@ -170,61 +203,118 @@ function GrokConnection({ ctx, t, renderCard, refresh = 0 }:
   const [failure, setFailure] = useState(false);
 
   const revision = useRef(0);
+  const readController = useRef<AbortController>();
   const changing = useRef(false);
+  const reading = useRef(false);
+  const readExpired = useRef(false);
+  const ownerRefresh = useRef(refresh);
+  ownerRefresh.current = refresh;
+  const [refreshState, setRefreshState] = useState<NonNullable<ModelPickerConnectionCard['refreshState']>>({ revision: refresh, phase: 'pending' });
   useEffect(() => {
-    const read = (probe: boolean, foreground: boolean) => {
-      if (!foreground && changing.current) return;
+    const read = async (probe: boolean, foreground: boolean) => {
+      // Adapter events emitted by a probe must not replace that probe with a
+      // cached read and prematurely acknowledge the owner's refresh.
+      if (!foreground && (changing.current || reading.current || readExpired.current)) return;
       const request = ++revision.current;
+      readController.current?.abort();
+      const controller = new AbortController();
+      readController.current = controller;
+      const current = () => request === revision.current && ownerRefresh.current === refresh;
       if (foreground) {
+        readExpired.current = false;
+        reading.current = true;
         setBusy(true);
         setFailure(false);
+        setRefreshState({ revision: refresh, phase: 'pending' });
       }
-      void ctx.remote.dshGrokConnection.read(probe).then(result => {
-        if (request !== revision.current) return;
-        if (!result.ok || !result.value) setFailure(true);
-        else setView(result.value);
-      }).catch(() => {
-        if (request === revision.current) setFailure(true);
-      }).finally(() => {
-        if (request === revision.current) setBusy(false);
-      });
+      try {
+        const result = await readWithDeadline(ctx.remote.dshGrokConnection.read(probe), controller.signal);
+        if (!current()) return;
+        if (!result.ok || !result.value || !Array.isArray(result.value.accounts)) {
+          setFailure(true);
+          if (foreground) setRefreshState({ revision: refresh, phase: 'error' });
+        } else {
+          const next = result.value;
+          const failed = readFailed(next);
+          setView(previous => mergeRead(previous, next));
+          setFailure(false);
+          if (foreground) setRefreshState({ revision: refresh, phase: failed ? 'error' : 'success' });
+        }
+      } catch (error) {
+        if (current()) {
+          if (error === readTimeout) readExpired.current = true;
+          setFailure(true);
+          if (foreground) setRefreshState({ revision: refresh, phase: 'error' });
+        }
+      } finally {
+        if (readController.current === controller) readController.current = undefined;
+        if (current()) {
+          if (foreground) reading.current = false;
+          setBusy(false);
+          ++revision.current;
+        }
+      }
     };
-    const stop = ctx.remote.$on('llm/adapters-updated', () => read(false, false));
-    read(refresh > 0, true);
-    return () => { ++revision.current; stop(); };
+    const stop = ctx.remote.$on('llm/adapters-updated', () => { void read(false, false); });
+    void read(refresh > 0, true);
+    return () => {
+      ++revision.current;
+      readController.current?.abort();
+      readController.current = undefined;
+      stop();
+    };
   }, [ctx, refresh]);
 
   async function perform(action: Change | 'refresh') {
-    if (changing.current) return false;
+    if (changing.current || ownerRefresh.current !== refresh) return false;
     changing.current = true;
+    if (action === 'refresh') readExpired.current = false;
     const request = ++revision.current;
+    readController.current?.abort();
+    const controller = action === 'refresh' ? new AbortController() : undefined;
+    readController.current = controller;
+    const current = () => request === revision.current && ownerRefresh.current === refresh;
     setBusy(true);
+    setRefreshState({ revision: refresh, phase: 'pending' });
     if (action !== 'refresh') setMutating(true);
     setFailure(false);
     try {
       const remote = ctx.remote.dshGrokConnection;
-      const result = await (action === 'refresh' ? remote.read(true) : remote.update(action));
-      if (request !== revision.current) return false;
-      if (!result.ok || !result.value) {
+      const result = await (action === 'refresh' ? readWithDeadline(remote.read(true), controller!.signal) : remote.update(action));
+      if (!current()) return false;
+      if (!result.ok || !result.value || !Array.isArray(result.value.accounts)) {
         setFailure(true);
+        setRefreshState({ revision: refresh, phase: 'error' });
         return false;
       }
-      setView(result.value);
-      if (!result.value.error && action !== 'refresh' && action.kind === 'replace') setReplacement(undefined);
-      return !result.value.error;
-    } catch {
-      if (request === revision.current) setFailure(true);
+      const next = result.value;
+      const failed = readFailed(next);
+      setView(previous => mergeRead(previous, next));
+      setRefreshState({ revision: refresh, phase: failed ? 'error' : 'success' });
+      if (!next.error && action !== 'refresh' && action.kind === 'replace') setReplacement(undefined);
+      return !next.error;
+    } catch (error) {
+      if (current()) {
+        if (error === readTimeout) readExpired.current = true;
+        setFailure(true);
+        setRefreshState({ revision: refresh, phase: 'error' });
+      }
       return false;
     } finally {
+      if (readController.current === controller) readController.current = undefined;
       changing.current = false;
       if (action !== 'refresh') setMutating(false);
-      if (request === revision.current) setBusy(false);
+      if (current()) {
+        reading.current = false;
+        setBusy(false);
+        if (action === 'refresh') ++revision.current;
+      }
     }
   }
 
   const accountCount = view?.accounts.filter(account => account.state === 'connected').length ?? 0;
   const connected = accountCount > 0;
-  const modelCount = connected && view ? t(view.modelCount === 1 ? 'modelCountOne' : 'modelCount', {
+  const modelCount = connected && view && !readFailed(view) ? t(view.modelCount === 1 ? 'modelCountOne' : 'modelCount', {
     count: view.modelCount,
   }) : undefined;
   const status = busy ? 'checking' : view?.state ?? 'noAccess';
@@ -278,6 +368,7 @@ function GrokConnection({ ctx, t, renderCard, refresh = 0 }:
   } = {
     id: 'grok', name: 'Grok', status: statusLabel, tone: busy ? 'neutral' : connected ? 'ready' : 'warning',
     description: modelCount, footer: t('key'), action: t(connected ? 'manage' : 'setup'), details,
+    refreshState: refreshState.revision === refresh ? refreshState : { revision: refresh, phase: 'pending' },
     removeConnection: view?.accounts.length && !mutating ? async () => {
       for (const account of view.accounts) {
         if (!await perform({ kind: 'disconnect', id: account.id })) return false;

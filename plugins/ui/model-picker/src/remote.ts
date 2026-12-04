@@ -26,6 +26,12 @@ export const usage = z.object({
 });
 export type ProviderUsage = z.infer<typeof usage>;
 export type UsageProvider = { read(provider: string, signal: AbortSignal): Promise<ProviderUsage | null> };
+export const usageResult = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('ready'), value: usage }),
+  z.object({ status: z.literal('unsupported') }),
+  z.object({ status: z.literal('error') }),
+]);
+export type UsageResult = z.infer<typeof usageResult>;
 export const codexDesktop = z.object({
   installed: z.boolean(), canManage: z.boolean(),
   accounts: z.array(z.object({
@@ -62,6 +68,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteNamespaceMap {
     dshModelPickerUsage: {
       read(provider: string, signal?: AbortSignal): Promise<RemoteResult<ProviderUsage | null>>;
+      readResult(provider: string, signal?: AbortSignal): Promise<RemoteResult<UsageResult>>;
       codexConnection(): Promise<RemoteResult<boolean | null>>;
       codexDesktop(signal?: AbortSignal): Promise<RemoteResult<CodexDesktop | null>>;
       changeCodexDesktop(change: CodexAccountChange, signal?: AbortSignal): Promise<RemoteResult<CodexAccountResult>>;
@@ -81,6 +88,13 @@ export const contribution: TypertRemoteContribution = {
     parameters: [{ name: 'provider', wire: 'provider', source: 'json',
       codec: { mode: 'strict', typeSymbol: 'string', create: () => z.string().min(1).max(100) } }],
     result: { mode: 'strict', typeSymbol: 'ProviderUsage', create: () => usage.nullable() },
+    cancellation: { parameter: 'signal' },
+  }, {
+    id: 'dsh-model-picker#dshModelPickerUsage/readResult', service, namespace: service, method: 'readResult',
+    invocation: { kind: 'direct' },
+    parameters: [{ name: 'provider', wire: 'provider', source: 'json',
+      codec: { mode: 'strict', typeSymbol: 'string', create: () => z.string().min(1).max(100) } }],
+    result: { mode: 'strict', typeSymbol: 'UsageResult', create: () => usageResult },
     cancellation: { parameter: 'signal' },
   }, {
     id: 'dsh-model-picker#dshModelPickerUsage/codexConnection', service, namespace: service, method: 'codexConnection',

@@ -54,6 +54,14 @@ html[data-platform="darwin"] .dsh-model-management {
   display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
 }
 .dsh-model-management-section { display: grid; gap: 10px; }
+.dsh-model-refresh-status { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; color: var(--connection-muted); font-size: 12px; line-height: 18px; }
+.dsh-model-refresh-status :is(p, small) { flex-basis: 100%; font-size: 12px; }
+.dsh-model-refresh-status[data-phase="success"] > span { color: light-dark(#216744, #93d6b2); }
+.dsh-model-refresh-status:is([data-phase="partial"], [data-phase="failed"]) > span { color: light-dark(#80520d, #f0c88a); }
+.dsh-model-management button[data-refreshing="true"] > svg { animation: dsh-model-refresh-spin 1s linear infinite; }
+.dsh-usage-freshness { color: var(--connection-muted); font-size: inherit; }
+@keyframes dsh-model-refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .dsh-model-management button[data-refreshing="true"] > svg { animation: none; } }
 .dsh-connection-list { container-type: inline-size; border-block-start: 1px solid var(--connection-border); }
 .dsh-connection-row {
   position: relative; display: grid; align-items: center;

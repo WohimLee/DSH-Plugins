@@ -6,6 +6,7 @@
 
 - **原生行为**。会话菜单从 DSH 模型目录读取可选模型。宿主提供凭据存储、流式回复和工具执行。
 - **接入方式**。验证密钥并读取可用模型后，通过 `ctx.llm.registerAdapter` 发布该账号的路由，断开时撤回。原版默认连接保留 `grok` 路由。通过共享的 `agent/request-error` 处理明确的推理连接失败，按账号绑定等待的取消信号。客户端在 `settings.section` 提供设置入口，并以 `id: 'grok'` 向 Model Picker 的 `modelPicker.connections` 贡献连接卡片及 API 账号配置。 [Host 入口](src/index.ts) · [客户端注册](src/client/index.tsx)
+- **管理页刷新合同**。连接卡片顶层可选 `refreshState` 以 `revision: owner.refresh`（初次可为 0）报告 `pending → success/error`，`connection.busy` 仍只表示账号修改。旧请求及刷新途中触发的目录事件不能抢占新代次的终态。传输／权限失败或读取超过 20 秒时报告失败、保留旧快照，超时后同代次迟到响应无效。有效账号列表仍权威应用增删与成功字段，仅同 id 的暂时 `unavailable` 可沿用旧快照；`unauthorized` 不沿用旧连接或身份。Host 保留旧路由抵御暂时目录故障时仍报告本次读取错误，不把保留路由当刷新成功。有效未连接或空目录可以成功读取，但不表示已连接。旧版 Model Picker 可忽略此字段，独立设置入口保留。
 - **验证证据**。隔离 Web 已通过回环 API 验证连接、流式回复和断开。Desktop `0.2.2-rc.5` 已验证管理页卡片，真实 xAI 账号推理待验收。 [plugin.meta.json](plugin.meta.json)
 
 ## 连接

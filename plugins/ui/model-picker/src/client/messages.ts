@@ -1,5 +1,11 @@
 const en = {
   management: 'Model management', refreshConnections: 'Refresh connections', checkingConnection: 'Checking connection…',
+  refreshing: 'Refreshing…', refreshDone: 'Updated', connectionsLoaded: 'Base connection information loaded',
+  refreshPartial: 'Some checks could not be completed', refreshFailed: 'Refresh failed. Showing previous data where available.',
+  checkedAt: 'Checked at {time}', refreshScope: 'Checks cover connections, models and accounts displayed when this refresh started.',
+  refreshProblems: 'Could not confirm: {names}. Previous values may be out of date. Refresh to retry.',
+  refreshUnconfirmed: 'refresh status not supported',
+  usageUpdating: 'updating', usageStale: 'previous data', usageRefreshFailed: 'Could not refresh usage.',
   overview: 'Overview', addProvider: 'Add provider', provider: 'Provider', connectionMethod: 'Connection method',
   desktop: 'Desktop', api: 'API', connectionAccounts: 'Connection accounts',
   desktopDescription: 'Connect a signed-in desktop account.', apiDescription: 'Connect an account with its own API key.',
@@ -55,6 +61,12 @@ const en = {
 
 const zh: typeof en = {
   management: '模型管理', refreshConnections: '刷新连接', checkingConnection: '正在检查连接…',
+  refreshing: '正在刷新…', refreshDone: '已更新', connectionsLoaded: '已读取基础连接信息',
+  refreshPartial: '部分检查未能完成', refreshFailed: '刷新失败，有历史数据的项目保留上次结果。',
+  checkedAt: '检查时间 {time}', refreshScope: '本次检查包含连接、模型及开始刷新时显示账号的用量。',
+  refreshProblems: '未能确认：{names}。保留的旧值可能已过期，可再次刷新重试。',
+  refreshUnconfirmed: '不支持确认刷新状态',
+  usageUpdating: '更新中', usageStale: '上次数据', usageRefreshFailed: '未能刷新用量。',
   overview: '概览', addProvider: '添加厂商', provider: '厂商', connectionMethod: '连接方式',
   desktop: '桌面', api: 'API', connectionAccounts: '连接账号',
   desktopDescription: '连接已登录的桌面账号。', apiDescription: '使用账号自己的 API 密钥连接。',

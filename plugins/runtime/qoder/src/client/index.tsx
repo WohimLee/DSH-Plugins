@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client';
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client';
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client';
 import type { ReactNode } from 'react';
-import type { ModelPickerConnectionsOwner, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import type { ModelPickerConnectionCard, ModelPickerConnectionsOwner, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { contribution } from '../remote.js';
 import type { AccountChange, AccountView, LoginAction, LoginView } from '../remote.js';
@@ -71,6 +71,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     details: ReactNode;
     removeConnection?: () => Promise<boolean>;
     hasExternalConnection?: boolean;
+    refreshState?: { revision: number; phase: 'pending' | 'success' | 'error' | 'unsupported' };
   }
   interface ModelPickerConnectionsOwner {
     renderCard?: (card: ModelPickerConnectionCard) => ReactNode;
@@ -116,6 +117,23 @@ function accountName({ identityLabel, remark, name }: AccountView) {
   return remark && remark !== identityLabel ? `${identityLabel} · ${remark}` : identityLabel;
 }
 
+async function readWithDeadline<T>(request: Promise<T>, signal: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop = () => {};
+  try {
+    return await Promise.race([request, new Promise<never>((_, reject) => {
+      const abort = () => { clearTimeout(timer); reject(signal.reason); };
+      if (signal.aborted) { abort(); return; }
+      signal.addEventListener('abort', abort, { once: true });
+      stop = () => signal.removeEventListener('abort', abort);
+      timer = setTimeout(() => reject(new Error('Account read timed out')), 20_000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+    stop();
+  }
+}
+
 function AccountSettings({ ctx, t, renderCard, refresh = 0 }:
   { ctx: Context; t: Translate } & ModelPickerConnectionsOwner) {
   const [accounts, setAccounts] = useState<AccountView[]>([]);
@@ -124,30 +142,72 @@ function AccountSettings({ ctx, t, renderCard, refresh = 0 }:
   const [error, setError] = useState(false);
   const [addedProvider, setAddedProvider] = useState<string>();
   const revision = useRef(0);
+  const readController = useRef<AbortController>();
+  const defaultSeenConnected = useRef(false);
+  const ownerRefresh = useRef(refresh);
+  ownerRefresh.current = refresh;
+  const [refreshState, setRefreshState] = useState<NonNullable<ModelPickerConnectionCard['refreshState']>>({ revision: refresh, phase: 'pending' });
   const busy = loading || saving;
 
-  const reload = useCallback(async (refreshAccounts: boolean) => {
+  const reload = useCallback(async (refreshAccounts: boolean, discardPrevious?: string) => {
+    // A mutation/login callback from an older render must not supersede a new epoch.
+    if (ownerRefresh.current !== refresh) return;
+    // A saved replacement may represent a different identity under the same
+    // provider. Even a failed follow-up read must not revive its old identity.
+    if (discardPrevious) setAccounts(previous => previous.map(account => account.provider === discardPrevious
+      ? { ...account, identityLabel: undefined, state: 'unavailable', modelCount: 0 } : account));
+    const hadConnectedDefault = defaultSeenConnected.current;
     const latest = ++revision.current;
+    readController.current?.abort();
+    const controller = new AbortController();
+    readController.current = controller;
+    const current = () => latest === revision.current && ownerRefresh.current === refresh;
     setLoading(true);
+    setRefreshState({ revision: refresh, phase: 'pending' });
     try {
-      const result = await ctx.remote.dshQoderAccounts.list(refreshAccounts);
-      if (latest !== revision.current) return;
-      if (!result.ok || !result.value.length) {
+      const result = await readWithDeadline(ctx.remote.dshQoderAccounts.list(refreshAccounts), controller.signal);
+      if (!current()) return;
+      if (!result.ok || !Array.isArray(result.value)) {
         setError(true);
+        setRefreshState({ revision: refresh, phase: 'error' });
         return;
       }
-      setAccounts(result.value);
+      // An unused default CLI may simply be signed out. It is discovery, not
+      // a failed configured connection; losing a connected default still fails.
+      const failed = result.value.some(account => account.state === 'unavailable' || account.state === 'authFailed'
+        && (account.provider !== 'qoder' || !account.browserLogin || hadConnectedDefault));
+      // Once observed connected, this default is configured for this component's
+      // lifetime; a failed refresh must not wash that evidence away next time.
+      if (result.value.some(account => account.provider === 'qoder' && account.state === 'connected')) {
+        defaultSeenConnected.current = true;
+      }
+      // The list is authoritative about membership and authentication. Only
+      // a transient read failure may reuse that same provider's old snapshot.
+      setAccounts(previous => result.value.map(account => account.state === 'unavailable' && account.provider !== discardPrevious
+        ? previous.find(old => old.provider === account.provider) ?? account : account));
       setError(false);
+      setRefreshState({ revision: refresh, phase: failed ? 'error' : 'success' });
     } catch {
-      if (latest === revision.current) setError(true);
+      if (current()) {
+        setError(true);
+        setRefreshState({ revision: refresh, phase: 'error' });
+      }
     } finally {
-      if (latest === revision.current) setLoading(false);
+      if (readController.current === controller) readController.current = undefined;
+      if (current()) {
+        setLoading(false);
+        ++revision.current;
+      }
     }
-  }, [ctx]);
+  }, [ctx, refresh]);
 
   useEffect(() => {
     void reload(refresh > 0);
-    return () => { revision.current++; };
+    return () => {
+      ++revision.current;
+      readController.current?.abort();
+      readController.current = undefined;
+    };
   }, [reload, refresh]);
 
   async function update(change: AccountChange): Promise<boolean> {
@@ -156,7 +216,7 @@ function AccountSettings({ ctx, t, renderCard, refresh = 0 }:
       const result = await ctx.remote.dshQoderAccounts.change(change);
       if (!result.ok || !result.value) return false;
       if (typeof result.value === 'string') setAddedProvider(result.value);
-      await reload(false);
+      await reload(false, change.kind === 'replace' ? change.provider : undefined);
       return true;
     } catch {
       return false;
@@ -230,6 +290,7 @@ function AccountSettings({ ctx, t, renderCard, refresh = 0 }:
       ? t(connectedCount === 1 ? 'connectedAccountsOne' : 'connectedAccounts', { count: connectedCount }) : undefined,
     action: connected ? t('manage') : t('setup'), details,
     hasExternalConnection: local?.state === 'connected',
+    refreshState: refreshState.revision === refresh ? refreshState : { revision: refresh, phase: 'pending' as const },
     removeConnection: !saving && removable.length > 0 ? async () => {
       setSaving(true);
       try {

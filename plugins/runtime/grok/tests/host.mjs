@@ -147,9 +147,18 @@ async function send(page, target) {
     }
   }
   await page.getByText(target.id, { exact: true }).click();
+  // Selection is an asynchronous Host operation. Wait for the composer to
+  // acknowledge the chosen model before exercising ordinary message submission.
+  await composer.locator('button[aria-haspopup="menu"]').filter({ hasText: target.id }).waitFor();
   await composer.locator('[contenteditable=true]').fill(fixturePrompt);
   await composer.locator('[contenteditable=true]').press('Enter');
-  await page.getByText(target === workModel ? workReply : reply, { exact: true }).first().waitFor({ timeout: 20_000 });
+  try {
+    await page.getByText(target === workModel ? workReply : reply, { exact: true }).first().waitFor({ timeout: 20_000 });
+  } catch (error) {
+    console.error('Synthetic inference models received:', requests.map(request => request.body.model));
+    console.error(await page.locator('body').innerText());
+    throw error;
+  }
 }
 
 try {

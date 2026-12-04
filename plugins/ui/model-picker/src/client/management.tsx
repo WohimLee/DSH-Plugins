@@ -2,37 +2,26 @@ import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-api-remotes/client';
 import type { ModelPickerConnectionCard, PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CodexApi, CodexApiChange, CodexDesktop } from '../remote.js';
+import type { CodexApiChange } from '../remote.js';
 import { groupProviders } from './model.js';
 import { ConnectionRow, ProviderIcon, RemoveProviderDialog } from './connection-card.js';
 import { ApiAccounts, CodexDesktopAccounts, DesktopDetection } from './connection-setup.js';
 import { CardUsage } from './card-usage.js';
 import { ManagementIcon } from './icons.js';
 import { createReadUsage } from './usage.js';
+import { empty, type ManagementCache, type Snapshot } from './management-cache.js';
+import { bounded, refreshPhase, refreshTimeout, stableUsageAccount, usageReader, type ReadPhase } from './refresh-state.js';
 
-type Props = PropsLocale<'modelPicker'> & PropsRenderSlots<'modelPicker.connections'> & { ctx: Context; language: string };
+type Props = PropsLocale<'modelPicker'> & PropsRenderSlots<'modelPicker.connections'> & { ctx: Context; language: string; cache: ManagementCache };
 type Translate = PropsLocale<'modelPicker'>['t'];
 type Groups = ReturnType<typeof groupProviders>;
 type Method = 'desktop' | 'api';
 type Page = { kind: 'overview' } | { kind: 'provider'; id: string };
 type Setup = { id: string; method: Method; initialCount: number | undefined; from: Page };
-type Snapshot = {
-  groups: Groups;
-  failures: readonly { id: string; name: string; message: string }[];
-  codex: boolean | null;
-  codexDesktop: CodexDesktop | null;
-  codexApi: CodexApi | null;
-  deepseekSignedIn: boolean;
-  deepseekApi: CodexApi | null;
-  catalogError: boolean;
-};
-const empty: Snapshot = {
-  groups: [], failures: [], codex: null, codexDesktop: null, codexApi: null,
-  deepseekSignedIn: false, deepseekApi: null, catalogError: false,
-};
 const known = new Map([['codex', 'Codex'], ['qoder', 'Qoder'], ['grok', 'Grok'], ['deepseek', 'DeepSeek']]);
 const methods = ['desktop', 'api'] as const;
 const defaultPage: Page = { kind: 'overview' };
+const coreReads = ['catalog', 'connection', 'desktop', 'api', 'account', 'deepseek'] as const;
 
 function modelLabel(t: Translate, count: number) {
   return t(count === 1 ? 'modelCountOne' : 'modelCount', { count });
@@ -59,10 +48,22 @@ function MethodHeading({ method, t }: { method: Method; t: Translate }) {
   </div>;
 }
 
-export function ModelManagement({ ctx, t, renderSlot, language }: Props) {
-  const [snapshot, setSnapshot] = useState(empty);
-  const [checking, setChecking] = useState(true);
+export function ModelManagement({ ctx, t, renderSlot, language, cache }: Props) {
+  const [snapshot, setSnapshot] = useState(cache.snapshot);
+  useEffect(() => {
+    cache.activeViews++;
+    return () => { cache.activeViews--; };
+  }, [cache]);
+  const [results, setResults] = useState<Record<string, ReadPhase>>(() => Object.fromEntries(coreReads.map(key => [key, 'pending'])));
+  const [starting, setStarting] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [hostRevision, setHostRevision] = useState(0);
+  const [preferred, setPreferred] = useState(() => new Map(cache.preferred));
+  const [usageRevision, setUsageRevision] = useState(cache.usageRevision);
+  const [completedAt, setCompletedAt] = useState<number>();
+  const [manual, setManual] = useState(false);
+  const phase = starting ? 'loading' : refreshPhase(results);
+  const checking = phase === 'loading';
   const [page, setPage] = useState<Page>(defaultPage);
   const [setup, setSetup] = useState<Setup>();
   const [changing, setChanging] = useState(false);
@@ -73,8 +74,39 @@ export function ModelManagement({ ctx, t, renderSlot, language }: Props) {
   const pendingFocus = useRef(false);
   const pendingCatalog = useRef<string>();
   const setupStarted = useRef(false);
-  const readUsage = useMemo(() => createReadUsage(ctx), [ctx]);
-  const refreshConnections = useCallback(() => setRefresh(value => value + 1), []);
+  const load = useMemo(() => new AbortController(), [ctx, refresh, hostRevision]);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const readUsage = useMemo(() => {
+    const version = cache.usageRevision;
+    return usageReader(createReadUsage(ctx), cache.usage, load.signal, provider =>
+      (stableUsageAccount(provider) || version === cache.usageRevision)
+      && (provider === 'deepseek-account' ? cache.snapshot.deepseekSignedIn
+        : cache.snapshot.groups.some(group => group.routes.some(route => route.id === provider))));
+  }, [ctx, cache, load, usageRevision]);
+  const usageReadRef = useRef(readUsage);
+  usageReadRef.current = readUsage;
+  const delayedUsage = useRef(new Set<string>());
+  const scope = useRef<{ providers: string[]; usage: string[] }>({ providers: [], usage: [] });
+  const scopeNames = useRef<Record<string, string>>({});
+  const refreshConnections = useCallback(() => {
+    // Successful account mutations invalidate old DTOs before a new read can render them.
+    loadRef.current.abort();
+    cache.clear();
+    setSnapshot(empty);
+    setPreferred(new Map());
+    scope.current = { providers: [], usage: [] };
+    setStarting(true);
+    setManual(false);
+    setRefresh(value => value + 1);
+  }, [cache]);
+
+  const checkConnections = useCallback(() => {
+    // Entering a setup screen is discovery, not an account mutation. Keep the
+    // existing configuration component mounted so its in-progress draft survives.
+    scope.current = { providers: [], usage: [] };
+    setStarting(true); setManual(false); setRefresh(value => value + 1);
+  }, []);
 
   const report = useCallback((card: ModelPickerConnectionCard) => {
     setContributions(cards => cards.get(card.id) === card ? cards : new Map(cards).set(card.id, card));
@@ -93,52 +125,174 @@ export function ModelManagement({ ctx, t, renderSlot, language }: Props) {
   }), [renderSlot, refresh, report, remove]);
 
   useEffect(() => {
-    let revision = 0;
-    let mounted = true;
-    let controller: AbortController | undefined;
-    const read = async () => {
-      const latest = ++revision;
-      controller?.abort();
-      controller = new AbortController();
-      setChecking(true);
-      const [catalog, connection, desktop, api, account, deepseek] = await Promise.allSettled([
-        ctx.remote.session.modelCatalog(),
-        ctx.remote.dshModelPickerUsage.codexConnection(),
-        ctx.remote.dshModelPickerUsage.codexDesktop(controller.signal),
-        ctx.remote.dshModelPickerUsage.codexApi(controller.signal),
-        ctx.get('remote.account')?.getState(),
-        ctx.remote.dshModelPickerUsage.deepSeekApi(controller.signal),
-      ]);
-      if (!mounted || latest !== revision) return;
-      const value = catalog.status === 'fulfilled' && catalog.value.ok ? catalog.value.value : null;
-      const response = connection.status === 'fulfilled' ? connection.value : null;
-      const accountState = account.status === 'fulfilled' && account.value?.ok ? account.value.value : null;
-      setSnapshot(previous => ({
-        groups: value ? groupProviders(value.groups.filter(group => group.models.length > 0)) : previous.groups,
-        failures: value?.failures ?? previous.failures,
-        codex: response?.ok ? response.value : previous.codex,
-        codexDesktop: desktop.status === 'fulfilled' && desktop.value.ok ? desktop.value.value : previous.codexDesktop,
-        codexApi: api.status === 'fulfilled' && api.value.ok ? api.value.value : previous.codexApi,
-        deepseekSignedIn: accountState ? accountState.status === 'credential-stored' : previous.deepseekSignedIn,
-        deepseekApi: deepseek.status === 'fulfilled' && deepseek.value.ok ? deepseek.value.value : previous.deepseekApi,
-        catalogError: value === null,
-      }));
-      setChecking(false);
+    const initial: Record<string, ReadPhase> = Object.fromEntries(coreReads.map(key => [key, 'pending']));
+    for (const id of scope.current.providers) initial[`provider:${id}`] = 'pending';
+    for (const id of scope.current.usage) initial[`usage:${id}`] = 'pending';
+    setResults(initial);
+    setStarting(false);
+    setCompletedAt(undefined);
+    const complete = (key: string, value: ReadPhase) => {
+      if (load.signal.aborted) return;
+      setResults(previous => previous[key] !== 'pending' ? previous : { ...previous, [key]: value });
+    };
+    const patch = (value: Partial<Snapshot>) => {
+      if (load.signal.aborted) return;
+      cache.snapshot = { ...cache.snapshot, ...value };
+      const allowed = new Set(cache.snapshot.groups.flatMap(group => group.routes.map(route => route.id)));
+      if (cache.snapshot.deepseekSignedIn) allowed.add('deepseek-account');
+      for (const id of cache.usage.keys()) if (!allowed.has(id)) cache.usage.delete(id);
+      for (const [id, account] of cache.preferred) if (!allowed.has(account)) cache.preferred.delete(id);
+      setSnapshot(cache.snapshot);
+    };
+    const taskPending = new Set<string>();
+    const taskDirty = new Set<string>();
+    const task = async <T,>(key: string, read: (signal: AbortSignal) => Promise<T>,
+      apply: (result: T) => ReadPhase) => {
+      if (load.signal.aborted) return;
+      if (taskPending.has(key)) { taskDirty.add(key); return; }
+      taskPending.add(key);
+      try {
+        const value = await bounded(read, load.signal);
+        if (!load.signal.aborted) complete(key, apply(value));
+      } catch {
+        if (load.signal.aborted) return;
+        if (key === 'catalog') patch({ catalogError: true });
+        complete(key, 'error');
+      } finally {
+        taskPending.delete(key);
+        if (taskDirty.delete(key) && !load.signal.aborted) void task(key, read, apply);
+      }
+    };
+    let catalogPending = false;
+    let catalogDirty = false;
+    const readCatalog = () => {
+      if (load.signal.aborted) return;
+      if (catalogPending) { catalogDirty = true; return; }
+      catalogPending = true;
+      void task('catalog', () => ctx.remote.session.modelCatalog(), result => {
+        if (!result.ok) { patch({ catalogError: true }); return 'error'; }
+        patch({ groups: groupProviders(result.value.groups.filter(group => group.models.length > 0)),
+          failures: result.value.failures, catalogError: false });
+        return result.value.failures.length ? 'error' : 'success';
+      }).finally(() => {
+        catalogPending = false;
+        if (catalogDirty && !load.signal.aborted) { catalogDirty = false; readCatalog(); }
+      });
+    };
+    readCatalog();
+    const readBasics = () => {
+    void task('connection', () => ctx.remote.dshModelPickerUsage.codexConnection(), result => {
+      if (!result.ok) return 'error';
+      patch({ codex: result.value });
+      return result.value === null ? 'unsupported' : 'success';
+    });
+    void task('desktop', signal => ctx.remote.dshModelPickerUsage.codexDesktop(signal), result => {
+      if (!result.ok) return 'error';
+      patch({ codexDesktop: result.value });
+      return result.value === null ? 'unsupported' : 'success';
+    });
+    void task('api', signal => ctx.remote.dshModelPickerUsage.codexApi(signal), result => {
+      if (!result.ok) return 'error';
+      patch({ codexApi: result.value });
+      return result.value === null ? 'unsupported' : 'success';
+    });
+    void task('account', async () => ctx.get('remote.account')?.getState(), result => {
+      if (!result) return 'unsupported';
+      if (!result.ok) return 'error';
+      patch({ deepseekSignedIn: result.value?.status === 'credential-stored' });
+      return 'success';
+    });
+    void task('deepseek', signal => ctx.remote.dshModelPickerUsage.deepSeekApi(signal), result => {
+      if (!result.ok) return 'error';
+      patch({ deepseekApi: result.value });
+      return result.value === null ? 'unsupported' : 'success';
+    });
+    };
+    readBasics();
+    delayedUsage.current.clear();
+    for (const id of scope.current.usage) {
+      // Qoder's explicit connection probe emits models-updated even for the same
+      // identity. Read its frozen Usage selection after that probe, using the
+      // latest independent reader, rather than inevitably failing the old one.
+      if ((id === 'qoder' || id.startsWith('qoder-account-')) && scope.current.providers.includes('qoder')
+        && contributions.get('qoder')?.refreshState) {
+        delayedUsage.current.add(id);
+        continue;
+      }
+      void readUsage(id, load.signal).then(result => complete(`usage:${id}`,
+        result.status === 'ready' ? 'success' : result.status === 'unsupported' ? 'unsupported' : 'error'));
+    }
+    // Contributions without cancellation/terminal reporting cannot keep a refresh spinning forever.
+    const deadline = setTimeout(() => {
+      if (load.signal.aborted) return;
+      setResults(previous => Object.fromEntries(Object.entries(previous).map(([key, value]) =>
+        [key, value === 'pending' ? 'error' : value])));
+    }, refreshTimeout);
+    let catalogTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleCatalog = () => {
+      // The Host may have changed a default CLI/platform identity under the same route.
+      // This starts an independent Usage load, not a new/extended global refresh.
+      setUsageRevision(cache.usageRevision);
+      if (catalogTimer) return;
+      catalogTimer = setTimeout(() => { catalogTimer = undefined; readCatalog(); readBasics(); }, 60);
     };
     const disposers = [
-      ctx.remote.$on('llm/adapters-updated', () => { void read(); }),
-      ctx.remote.$on('llm/models-updated', () => { void read(); }),
-      ctx.on('connection/reset', () => { void read(); }),
+      ctx.remote.$on('llm/adapters-updated', scheduleCatalog),
+      ctx.remote.$on('llm/models-updated', scheduleCatalog),
+      ctx.on('connection/reset', () => {
+        load.abort(); cache.clear(); setSnapshot(empty); setPreferred(new Map()); setContributions(new Map());
+        scope.current = { providers: [], usage: [] }; setManual(false); setStarting(true);
+        setHostRevision(value => value + 1);
+      }),
     ];
-    void read();
     return () => {
-      mounted = false;
-      controller?.abort();
+      load.abort(); clearTimeout(deadline); clearTimeout(catalogTimer);
       for (const dispose of disposers) dispose();
     };
-  }, [ctx, refresh]);
+  // Usage identity changes load independently and never expand this finite epoch.
+  }, [ctx, cache, load]);
+
+  useEffect(() => {
+    setResults(previous => {
+      let next = previous;
+      for (const id of scope.current.providers) {
+        const key = `provider:${id}`;
+        if (previous[key] !== 'pending') continue;
+        const card = contributions.get(id);
+        const state = card?.refreshState;
+        const value = !card || !state ? 'unconfirmed'
+          : state.revision === refresh && state.phase !== 'pending' ? state.phase : undefined;
+        if (value) next = { ...next, [key]: value };
+      }
+      return next;
+    });
+    const qoder = contributions.get('qoder')?.refreshState;
+    if (qoder?.revision === refresh && qoder.phase !== 'pending') {
+      for (const id of delayedUsage.current) {
+        delayedUsage.current.delete(id);
+        void usageReadRef.current(id, load.signal).then(result => {
+          if (load.signal.aborted) return;
+          setResults(previous => previous[`usage:${id}`] !== 'pending' ? previous : { ...previous,
+            [`usage:${id}`]: result.status === 'ready' ? 'success' : result.status === 'unsupported' ? 'unsupported' : 'error' });
+        });
+      }
+    }
+  }, [contributions, refresh, load]);
+
+  useEffect(() => {
+    if (!checking) setCompletedAt(previous => previous ?? Date.now());
+  }, [checking]);
 
   const cards = new Map<string, ModelPickerConnectionCard>(contributions);
+  for (const [id, card] of cards) {
+    const routes = snapshot.groups.find(group => group.id === id)?.routes;
+    if (routes?.length && card.connection && !card.connection.connected
+      && (card.refreshState?.phase === 'pending' || card.refreshState?.phase === 'error')) {
+      // The cached catalog is last-known connection evidence, not a fresh sign-in result.
+      cards.set(id, { ...card, status: t(card.refreshState.phase === 'pending' ? 'checkingConnection' : 'connectionFailed'),
+        tone: 'neutral', connection: { ...card.connection, connected: true, accountCount: routes.length } });
+    }
+  }
   const codexModels = snapshot.groups.find(group => group.id === 'codex');
   const deepseekModels = snapshot.groups.find(group => group.id === 'deepseek');
   const signedInCodex = snapshot.codexDesktop?.accounts.filter(account => account.signedIn).length ?? Number(snapshot.codex === true);
@@ -253,6 +407,33 @@ export function ModelManagement({ ctx, t, renderSlot, language }: Props) {
   const setupId = setup?.id;
   const setupMethod = setup?.method;
 
+  function startRefresh() {
+    if (checking) return;
+    const ids = page.kind === 'provider' ? [page.id] : connected;
+    scope.current = {
+      providers: ids.filter(id => contributions.has(id)),
+      usage: ids.flatMap(id => {
+        const routes = snapshot.groups.find(group => group.id === id)?.routes.map(route => route.id) ?? [];
+        if (id === 'deepseek' && snapshot.deepseekSignedIn && !routes.includes('deepseek-account')) routes.unshift('deepseek-account');
+        const selected = preferred.get(id);
+        const account = selected && routes.includes(selected) ? selected
+          : routes.find(route => route === 'deepseek-account') ?? routes[0];
+        return account ? [account] : [];
+      }),
+    };
+    scopeNames.current = {};
+    for (const id of ids) {
+      scopeNames.current[`provider:${id}`] = providers.get(id) ?? id;
+      for (const route of snapshot.groups.find(group => group.id === id)?.routes ?? []) {
+        scopeNames.current[`usage:${route.id}`] = `${providers.get(id) ?? id} · ${t('usage')}`;
+      }
+    }
+    scopeNames.current['usage:deepseek-account'] = `DeepSeek · ${t('usage')}`;
+    setManual(true);
+    setStarting(true);
+    setRefresh(value => value + 1);
+  }
+
   function navigate(next: Page) {
     pendingFocus.current = true;
     setPage(next);
@@ -269,8 +450,8 @@ export function ModelManagement({ ctx, t, renderSlot, language }: Props) {
   }
 
   useEffect(() => {
-    if (setupId && setupId !== 'grok' && setupMethod === 'desktop') refreshConnections();
-  }, [setupId, setupMethod, refreshConnections]);
+    if (setupId && setupId !== 'grok' && setupMethod === 'desktop') checkConnections();
+  }, [setupId, setupMethod, checkConnections]);
 
   useEffect(() => {
     if (setup && setupStarted.current && addedCount !== undefined && addedCount > (setup.initialCount ?? 0)) {
@@ -307,6 +488,10 @@ export function ModelManagement({ ctx, t, renderSlot, language }: Props) {
 
   function providerUsage(id: string, name: string) {
     return <CardUsage group={snapshot.groups.find(group => group.id === id)} {...{ name, readUsage, refresh, t, language }}
+      cached={cache.usage} usageRevision={usageRevision} preferred={preferred.get(id)} selectAccount={account => {
+        cache.preferred.set(id, account);
+        setPreferred(new Map(cache.preferred));
+      }}
       accountNames={cards.get(id)?.connection?.accounts}
       includeDeepSeekAccount={id === 'deepseek' && snapshot.deepseekSignedIn}
       unavailable={t(id === 'grok' ? 'usageInXaiConsole' : 'unavailable')} />;
@@ -318,6 +503,27 @@ export function ModelManagement({ ctx, t, renderSlot, language }: Props) {
       ?? (method === 'api' && !card.connection && card.id === 'grok' ? card.details : null)
       ?? <p>{t('unsupportedMethod')}</p>;
   }
+
+  const failedReads = Object.entries(results).filter(([, result]) => result === 'error' || result === 'unconfirmed');
+  const readLabels: Record<string, string> = {
+    catalog: t('availableCatalog'), connection: `Codex · ${t('signIn')}`, desktop: `Codex · ${t('desktop')}`,
+    api: `Codex · ${t('api')}`, account: t('deepseekAccount'), deepseek: `DeepSeek · ${t('api')}`,
+    ...scopeNames.current,
+  };
+  const refreshButton = <button type="button" onClick={startRefresh} disabled={checking}
+    data-refreshing={checking ? 'true' : 'false'} aria-busy={checking}>
+    <ManagementIcon name="refresh" />{t(checking ? 'refreshing' : 'refreshConnections')}
+  </button>;
+  const feedback = <div className="dsh-model-refresh-status" data-phase={phase} role="status" aria-live="polite">
+    <span>{t(checking ? 'refreshing' : phase === 'success' ? manual ? 'refreshDone' : 'connectionsLoaded'
+      : phase === 'partial' ? 'refreshPartial' : 'refreshFailed')}</span>
+    {!checking && completedAt && <time dateTime={new Date(completedAt).toISOString()}>
+      {t('checkedAt', { time: new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(completedAt) })}
+    </time>}
+    {manual && <small>{t('refreshScope')}</small>}
+    {!checking && failedReads.length > 0 && <p>{t('refreshProblems', { names: failedReads.map(([key, state]) =>
+      `${readLabels[key] ?? t('provider')}${state === 'unconfirmed' ? ` (${t('refreshUnconfirmed')})` : ''}`).join(' · ') })}</p>}
+  </div>;
 
   return <main className="dsh-model-management" aria-label={t('management')}>
     <nav className="dsh-model-management-nav" aria-label={t('management')}>
@@ -375,10 +581,9 @@ export function ModelManagement({ ctx, t, renderSlot, language }: Props) {
               <h1 tabIndex={-1} ref={heading}>{visibleCard.name}</h1>
               <p>{t('connectionAccounts')}{visibleCard.footer && <> · {visibleCard.footer}</>}</p>
             </div></div>
-            <button type="button" disabled={checking} onClick={refreshConnections}>
-              <ManagementIcon name="refresh" />{t('refreshConnections')}
-            </button>
+            {refreshButton}
           </header>
+          {feedback}
           <div className="dsh-connection-method-stack" key={visibleCard.id}>
             <section className="dsh-connection-usage-summary" aria-label={t('usage')}>
               <h2>{t('usage')}</h2>
@@ -401,13 +606,12 @@ export function ModelManagement({ ctx, t, renderSlot, language }: Props) {
         </> : <>
           <header className="dsh-model-management-header">
             <h1 ref={heading} tabIndex={-1}>{t('management')}</h1>
-            <button type="button" onClick={refreshConnections} disabled={checking}>
-              <ManagementIcon name="refresh" />{t('refreshConnections')}
-            </button>
+            {refreshButton}
           </header>
+          {feedback}
           <section className="dsh-model-management-section" aria-label={t('desktopConnections')}>
             <h2>{t('desktopConnections')}</h2>
-            {connected.length === 0 && <p role="status">{t(checking ? 'checkingConnection' : 'noConnections')}</p>}
+            {connected.length === 0 && <p role="status">{t(checking ? 'checkingConnection' : phase === 'failed' || phase === 'partial' ? 'connectionFailed' : 'noConnections')}</p>}
             {connected.length > 0 && <div className="dsh-connection-list">
               {connected.map(id => {
                 const card = cards.get(id)!;
@@ -446,7 +650,7 @@ export function ModelManagement({ ctx, t, renderSlot, language }: Props) {
         setRemoving(undefined);
         if (removed) heading.current?.focus();
       }} refresh={refreshConnections} />}
-      <div className="dsh-model-legacy-connections" hidden={!setup || !!adding}>{slot}</div>
+      <div className="dsh-model-legacy-connections" key={hostRevision} hidden={!setup || !!adding}>{slot}</div>
     </div>
   </main>;
 }

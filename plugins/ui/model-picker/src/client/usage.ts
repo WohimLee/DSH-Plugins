@@ -3,12 +3,12 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client';
 import type {} from '@deepseek-ai/dsh-client-locale/client';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type {} from '@deepseek-ai/dsh-deepseek-account/types';
-import type { ProviderUsage } from '../remote.js';
+import type { ProviderUsage, UsageResult } from '../remote.js';
 
 type T = PropsLocale<'modelPicker'>['t'];
 type Wallet = NonNullable<ProviderUsage['wallets']>[number];
 export type Usage = ProviderUsage;
-export type ReadUsage = (provider: string, signal: AbortSignal) => Promise<Usage | null>;
+export type ReadUsage = (provider: string, signal: AbortSignal) => Promise<UsageResult>;
 
 const weeklyMinutes = 7 * 24 * 60;
 const creditLabels = ['plan', 'addOn', 'organization'] as const;
@@ -17,19 +17,20 @@ export function createReadUsage(ctx: Context): ReadUsage {
   return async (provider, signal) => {
     if (provider === 'deepseek-account') {
       const account = ctx.get('remote.account');
-      if (!account) return null;
+      if (!account) return { status: 'unsupported' };
       const result = await account.getBalance({
         locale: ctx.locale.getSnapshot().active, version: '0.2.2-rc.5',
         timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
       });
-      if (!result.ok || result.value?.status !== 'ready') return null;
-      return { wallets: result.value.value, bonus: result.value.bonusWallets };
+      if (!result.ok || result.value?.status !== 'ready') return { status: 'error' };
+      signal.throwIfAborted();
+      return { status: 'ready', value: { wallets: result.value.value, bonus: result.value.bonusWallets } };
     }
     if (provider !== 'codex' && provider !== 'qoder'
       && !provider.startsWith('codex-account-') && !provider.startsWith('qoder-account-')
-      && !provider.startsWith('deepseek-api-account-')) return null;
-    const result = await ctx.remote.dshModelPickerUsage.read(provider, signal);
-    return result.ok ? result.value : null;
+      && !provider.startsWith('deepseek-api-account-')) return { status: 'unsupported' };
+    const result = await ctx.remote.dshModelPickerUsage.readResult(provider, signal);
+    return result.ok ? result.value : { status: 'error' };
   };
 }
 
