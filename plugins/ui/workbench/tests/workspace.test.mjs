@@ -158,3 +158,40 @@ test('first replies use both list and exact projections without treating native 
     for (const dispose of effects.reverse()) dispose();
   }
 });
+
+
+test('a delayed foreground reply keeps its classification after repeated panel switches', () => {
+  const effects = [];
+  const sourceListeners = new Set();
+  const panelListeners = new Set();
+  const id = 'retained';
+  let row = { id, retainedBy: { mainView: 1 } };
+  let panel = { activePanelId: null };
+  const now = Date.now;
+  let clock = 1_000;
+  Date.now = () => clock;
+  try {
+    const store = createTreeStore({ effect(run) { effects.push(run()); }, sessions: { list: {
+      getSnapshot: () => ({ phase: 'ready', ids: [id], byId: { [id]: row } }),
+      subscribe(fn) { sourceListeners.add(fn); return () => sourceListeners.delete(fn); },
+    } }, layout: { panelInfo: { getSnapshot: () => panel,
+      subscribe(fn) { panelListeners.add(fn); return () => panelListeners.delete(fn); },
+    } }, uiSession: { sessionStatus: { getSnapshot: () => new Map(), subscribe: () => () => {} } } });
+    for (const activePanelId of ['plugins', null, 'scheduled']) {
+      clock += 100;
+      panel = { activePanelId };
+      for (const fn of panelListeners) fn();
+    }
+    const reply = (seq, replyAt) => {
+      row = { ...row, projectionValues: { workbenchNotifications: { reply: seq, replyAt, goal: -1, goalAt: -1 } } };
+      for (const fn of sourceListeners) fn();
+    };
+    reply(18, 1050); // committed during the first Home interval
+    assert.deepEqual(store.getSnapshot().unread ?? [], []);
+    reply(19, 1150); // committed during Plugins, not Home
+    assert.deepEqual(store.getSnapshot().unread, [id]);
+  } finally {
+    Date.now = now;
+    for (const dispose of effects.reverse()) dispose();
+  }
+});

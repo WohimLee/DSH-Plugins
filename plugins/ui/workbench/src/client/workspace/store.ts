@@ -80,10 +80,9 @@ export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<
   type SessionList = ReturnType<typeof source.getSnapshot>;
   type SessionId = SessionList['ids'][number];
   const observedSince = Date.now();
-  const visibleIntervals = new Map<string, { from: number; until: number }>();
+  const visibleIntervals = new Map<string, { from: number; until: number }[]>();
   const timing = { observedSince, wasVisible(id: string, at: number) {
-    const interval = visibleIntervals.get(id);
-    return interval !== undefined && at >= interval.from && at < interval.until;
+    return visibleIntervals.get(id)?.some(interval => at >= interval.from && at < interval.until) ?? false;
   } };
   let visibleSession: SessionId | undefined;
   let visibleSince: number | undefined;
@@ -104,7 +103,9 @@ export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<
     if (visibleSession !== selected) {
       const now = Date.now();
       if (visibleSession !== undefined && visibleSince !== undefined) {
-        visibleIntervals.set(visibleSession, { from: visibleSince, until: now });
+        const intervals = visibleIntervals.get(visibleSession) ?? [];
+        if (visibleSince < now) intervals.push({ from: visibleSince, until: now });
+        visibleIntervals.set(visibleSession, intervals);
       }
       visibleSession = selected;
       visibleSince = selected === undefined ? undefined : now;
