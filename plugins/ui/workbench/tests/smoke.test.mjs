@@ -59,7 +59,14 @@ test('Client factory preserves native slot owners; disposal restores native navi
   core.register({ name: 'sidebar.workspaces' }, NativeWorkspace);
   const list = { getSnapshot: () => ({ ids: [], byId: {} }), subscribe: () => () => {} };
   const cleanups = [];
+  const events = new Map();
   const ctx = {
+    on(name, listener) {
+      const listeners = events.get(name) ?? new Set();
+      events.set(name, listeners);
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     uiSession: { sessionStatus: { getSnapshot: () => new Map(), subscribe: () => () => {} },
       registerPendingInteraction: () => () => () => {} },
     inject(names, callback) {
@@ -101,6 +108,7 @@ test('Client factory preserves native slot owners; disposal restores native navi
     assert.notEqual(chatEntry('question-reply'), NativeReply);
     assert.notEqual(chatEntry('turn-trigger'), NativeTrigger);
     assert.equal(chatEntry('tool-call'), NativeTool);
+    assert.ok(events.get('connection/reset')?.size > 0, 'Summary owns an explicit connection invalidation listener');
   } finally { for (const off of cleanups.reverse()) await off(); }
   for (const slot of ['main', 'sidebar.panellist', 'shell.overlay', 'sidebar.session.action', 'conversation.session.header.utilities', 'conversation.hero.frame', 'sidebar.right.tab.guide', 'sidebar.right.pane.tab.title', 'conversation.input.left']) {
     assert.equal(core.entriesOfSlot(slot).length, 0);
@@ -112,4 +120,5 @@ test('Client factory preserves native slot owners; disposal restores native navi
   assert.equal(chatEntry('question-reply'), NativeReply);
   assert.equal(chatEntry('turn-trigger'), NativeTrigger);
   assert.equal(chatEntry('tool-call'), NativeTool);
+  assert.ok([...events.values()].every(listeners => listeners.size === 0), 'unload releases Summary connection listeners');
 });

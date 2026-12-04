@@ -59,7 +59,7 @@ function assemble(ctx: Context): void {
   const activity = createViewToggle();
   const scheduledTasks = scheduledSource(ctx);
   const notice = createSidebarNotice(ctx);
-  registerRightPanels(ctx, tree, workspaceCommands(ctx, lifetime.signal), scheduledTasks, notice);
+  registerRightPanels(ctx, tree, workspaceCommands(ctx, lifetime.signal), scheduledTasks, notice, bridgePlacements);
   registerZoom(ctx);
   registerQuestionCoexist(ctx);
   registerUnnamedQuestionCoexist(ctx);

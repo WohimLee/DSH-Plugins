@@ -14,19 +14,23 @@ export async function createProbe(temp, runtimeVersion, { unreadRecoveryOnly = f
   await writeFile(join(workspace, 'workbench-fixture.md'), '# Workspace search and preview fixture\n');
   const child = join(workspace, 'child-project');
   await mkdir(child);
+  const summaryCwd = join(temp, 'execution', 'workspace');
+  const summaryNextCwd = join(temp, 'execution-next', 'workspace');
+  await mkdir(summaryCwd, { recursive: true });
+  await mkdir(summaryNextCwd, { recursive: true });
   const pkg = {
     name: 'dsh-workbench-probe', version: '0.0.0', private: true, type: 'module',
     engines: { dsh: runtimeVersion }, main: './lib/index.js',
     exports: { '.': './lib/index.js', './client': './lib/client.js', './package.json': './package.json' },
     files: ['lib', 'cordis.patch.yml'],
     peerDependencies: { '@deepseek-ai/cordis': '4.1.0', react: '18.3.1' },
-    dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web', inject: ['@deepseek-ai/dsh-client-ui-renderer', '@deepseek-ai/dsh-client-ui-sidebar', '@deepseek-ai/dsh-client-ui-sidebar-right'] } },
+    dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web', inject: ['@deepseek-ai/dsh-client-ui-renderer', '@deepseek-ai/dsh-client-ui-sidebar', '@deepseek-ai/dsh-client-ui-sidebar-right', '@deepseek-ai/dsh-api-session-controller'] } },
   };
   await writeFile(join(directory, 'package.json'), JSON.stringify(pkg, null, 2));
   await writeFile(join(directory, 'cordis.patch.yml'), stringify([
     { id: 'workspace-controller', config: { documentsDirectory: join(temp, 'documents') } },
     { insert: [{ id: 'dsh-workbench-probe:main', name: pkg.name,
-      config: { path: workspace, activity: join(temp, 'activity'), deletionPath, deletionLocations: join(temp, 'deletion-locations.json'), unreadRecoveryOnly } }] },
+      config: { path: workspace, activity: join(temp, 'activity'), deletionPath, deletionLocations: join(temp, 'deletion-locations.json'), unreadRecoveryOnly, summaryCwd, summaryNextCwd } }] },
   ]));
   const assistantMarkdown = [
     'Activity preview fixture',
@@ -44,10 +48,10 @@ export async function createProbe(temp, runtimeVersion, { unreadRecoveryOnly = f
     '```',
   ].join('\n');
   await writeFile(join(directory, 'lib/index.js'), `
-import { readFileSync, unwatchFile, watchFile } from 'node:fs';
-import { rename, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync, unwatchFile, watchFile } from 'node:fs';
+import { realpath, rename, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-export const inject = ['workspaceController', 'sessionController', 'agents', 'sessions', 'sessionPersistence', 'attachments', 'schedule', 'userQuestions', 'approval'];
+export const inject = ['workspaceController', 'sessionController', 'agents', 'sessions', 'sessionPersistence', 'attachments', 'schedule', 'userQuestions', 'approval', 'workingDirectory'];
 export async function apply(ctx, config) {
   const { workspace } = await ctx.workspaceController.create({ path: config.path });
   const image = await ctx.attachments.saveImage({
@@ -332,12 +336,98 @@ export async function apply(ctx, config) {
     }
     await ctx.sessions.flush(session);
   }
+  const summaryParents = ['workbench-summary-owner', 'workbench-summary-test', 'workbench-summary-review'];
+  let disposeSummaryPlacement;
+  const summaryPlacement = () => {
+    disposeSummaryPlacement?.();
+    disposeSummaryPlacement = ctx.provide('sessionBridgeWorkspace', {
+      lookup: ids => ids.filter(id => summaryParents.includes(id) || id === 'workbench-summary-cached').map(sessionId => ({ sessionId, workspaceId: workspace.workspaceId })),
+    });
+  };
+  ctx.effect(() => () => disposeSummaryPlacement?.());
+  if (existsSync(config.activity + '.summary-seeded')) summaryPlacement();
+  async function summaryContext(action) {
+    const paths = { project: await realpath(config.path), cwd: await realpath(config.summaryCwd), next: await realpath(config.summaryNextCwd) };
+    if (action === 'seed') {
+      for (const [index, sessionId] of summaryParents.entries()) {
+        await ctx.sessionController.create({ cwd: paths.cwd, sessionId });
+        await ctx.sessionController.rename({ sessionId, title: ['Summary owner', 'Summary test', 'Summary review'][index] });
+        const session = ctx.agents.get(sessionId).session;
+        session.append([
+          ['turn/start', { turn: 1 }],
+          ['user/message', { id: randomUUID(), role: 'user', content: [{ type: 'text', text: 'Synthetic ordinary independent summary session' }], source: { kind: 'user' } }, { surfaceOp: 'append' }],
+          ['turn/end', { turn: 1, reason: { kind: 'completed' } }],
+        ]);
+        await ctx.sessions.flush(session);
+      }
+      const parent = ctx.agents.get(summaryParents[0]).session;
+      for (const [id, title] of [['blank', 'Summary blank created'], ['failed', 'Summary failed target'], ['user-json', 'Summary user JSON target']]) {
+        await ctx.sessionController.create({ cwd: paths.cwd, sessionId: 'workbench-summary-' + id });
+        await ctx.sessionController.rename({ sessionId: 'workbench-summary-' + id, title });
+      }
+      const native = await ctx.agents.create({ sessionId: 'workbench-summary-native', meta: { cwd: paths.cwd, parentSession: parent.id } });
+      await ctx.sessionController.rename({ sessionId: native.agent.id, title: 'Summary native created' });
+      const child = await ctx.agents.create({ sessionId: 'workbench-summary-child', meta: { cwd: paths.cwd, parentSession: parent.id, origin: 'subagent' } });
+      child.agent.session.append('subagent/descriptor', { version: 3, mode: 'one-shot', provider: 'spawn', label: 'Summary real child' });
+      parent.append('subagent/catalog', { version: 1, childId: child.agent.id, childCreatedAt: Date.now(), mode: 'one-shot', label: 'Summary real child' });
+      const output = sessionId => JSON.stringify({ sessionId, named: true, title: 'Synthetic created result', workspaceAttached: false, sidebarPlacementStored: true, notice: null });
+      parent.append([
+        ['turn/start', { turn: 2 }],
+        ['user/message', { id: randomUUID(), role: 'user', content: [{ type: 'text', text: output('workbench-summary-user-json') }], source: { kind: 'user' } }, { surfaceOp: 'append' }],
+        ['step/start', { turn: 2, step: 1 }],
+        ['assistant/message', { turn: 2, step: 1, usage: { inputTokens: 4, outputTokens: 2 }, stream: [], message: {
+          id: randomUUID(), role: 'assistant', source: { kind: 'model', provider: 'fixture', model: 'Fixture model' },
+          content: ['blank', 'native', 'failed'].map(suffix => ({ type: 'tool-call', id: 'summary-create-' + suffix, name: 'session_bridge_create', arguments: '{}' })),
+        } }, { surfaceOp: 'append' }],
+        ...[['blank', false], ['native', false], ['failed', true]].flatMap(([suffix, isError]) => {
+          const callId = 'summary-create-' + suffix;
+          return [
+            ['tool/call', { turn: 2, step: 1, callId, name: 'session_bridge_create', arguments: '{}' }],
+            ['tool/result', { turn: 2, step: 1, message: { id: randomUUID(), role: 'tool', toolCallId: callId, source: { kind: 'tool', callId }, isError, content: [{ type: 'text', text: output('workbench-summary-' + suffix) }] } }, { surfaceOp: 'append' }],
+          ];
+        }),
+        ['step/end', { turn: 2, step: 1 }],
+        ['turn/end', { turn: 2, reason: { kind: 'completed' } }],
+      ]);
+      await ctx.sessions.flush(parent);
+      await ctx.sessions.flush(native.agent.session);
+      await ctx.sessions.flush(child.agent.session);
+      summaryPlacement();
+      await writeFile(config.activity + '.summary-seeded', 'seeded');
+    } else if (action === 'seed-hot') {
+      const sessionId = 'workbench-summary-cached';
+      await ctx.sessionController.create({ cwd: paths.cwd, sessionId });
+      await ctx.sessionController.rename({ sessionId, title: 'Summary cached parent' });
+      const session = ctx.agents.get(sessionId).session;
+      const allowed = new Set(['turn/start', 'turn/end', 'step/start', 'step/end', 'user/message', 'assistant/message', 'tool/call', 'tool/result']);
+      session.append(ctx.agents.get(summaryParents[0]).session.ownEvents().filter(event => allowed.has(event.type)).map(event => [event.type, event.data,
+        ...(['user/message', 'assistant/message', 'tool/result'].includes(event.type) ? [{ surfaceOp: 'append' }] : [])]));
+      await ctx.sessions.flush(session);
+    } else if (action === 'change-directory') {
+      const agent = ctx.agents.get(summaryParents[0]);
+      await ctx.workingDirectory.set(agent, paths.next, new AbortController().signal);
+      await ctx.sessions.flush(agent.session);
+    } else if (action === 'remove-placement') {
+      disposeSummaryPlacement?.(); disposeSummaryPlacement = undefined;
+    } else if (action === 'restore-placement') summaryPlacement();
+    else throw new Error('Unknown Summary fixture action: ' + action);
+    return { ...paths, workspaceId: workspace.workspaceId };
+  }
   let lastActivityEvent;
   const recordActivity = () => {
     const { id, text, eventId } = JSON.parse(readFileSync(config.activity, 'utf8'));
     // fs polling may notify twice for a truncate/write; each issued event is consumed once.
     if (eventId && lastActivityEvent === eventId) return;
     lastActivityEvent = eventId;
+    if (id === 'summary-context-fixture') {
+      const report = async value => {
+        const path = config.activity + '.summary-context';
+        await writeFile(path + '.tmp', JSON.stringify({ eventId, ...value }));
+        await rename(path + '.tmp', path);
+      };
+      void summaryContext(text).then(report, error => report({ error: String(error) }));
+      return;
+    }
     if (id === 'pending-interaction-fixture') {
       const [kind, sessionId] = text.split(':', 2);
       void requestInteraction(kind, sessionId).catch(error => ctx.logger.warn('Pending interaction fixture failed: %s', error));
@@ -453,7 +543,14 @@ export async function apply(ctx, config) {
 `);
   await writeFile(join(directory, 'lib/client.js'), `window.__ModuleLoader__.load({id:'dsh-workbench-probe',factory:require=>{
 const React = require('react');
-return {inject:['slots','sidebarRightTabs'],apply(ctx){
+return {inject:['slots','sidebarRightTabs','sessions'],apply(ctx){
+ ctx.effect(() => {
+   window.__workbenchSummaryProbe = {
+     projection: id => ctx.sessions.list.getSnapshot().projectionsBySession[id],
+     refresh: id => ctx.sessions.refreshProjections(id),
+   };
+   return () => { delete window.__workbenchSummaryProbe; };
+ });
  // Register on demand so tests cover both absent and available providers.
  let disposeForge;
  ctx.effect(()=>{
