@@ -9,7 +9,7 @@
   "surfaces": {
     "web": {
       "status": "verified",
-      "evidence": "2026-11-23，0.1.4 在 DSH 0.2.2-rc.5 隔离 Web 与 Chrome 上复用旧版默认连接，验证命名 API 账号、密钥拒绝、按账号选择模型和回环 Responses 流、重启恢复及独立断开。\n2026-11-20，0.1.2 契约测试核对刷新及 Responses 请求中的图片字节、工具和推理档位。真实账号推理仍待有效密钥。"
+      "evidence": "2026-12-04，0.1.8 与 Model Picker 0.2.9 在真实隔离 DSH 0.2.2-rc.5 / Chrome 158.0.8127.108 通过旧默认连接、双API合成账号、选模/回环模拟流/重启/解绑联合宿主。34项直接测试（含真实Host服务3项）覆盖可选刷新revision、20秒截止/迟到和卸载、账号成员权威合并、探测暂时不可用仍保留已验证路由但向刷新报告unavailable，恢复清错。联合宿主以composer选模实际提交后才发起合成请求，保留原mock路由/响应断言；原失败日志保留。证据 model-picker-refresh-candidate6/grok-host-final.log。此项不证明真实xAI账户推理或日用Desktop。\n2026-11-23，0.1.4 在 DSH 0.2.2-rc.5 隔离 Web 与 Chrome 上复用旧版默认连接，验证命名 API 账号、密钥拒绝、按账号选择模型和回环 Responses 流、重启恢复及独立断开。\n2026-11-20，0.1.2 契约测试核对刷新及 Responses 请求中的图片字节、工具和推理档位。真实账号推理仍待有效密钥。"
     },
     "desktop": {
       "status": "unverified",
