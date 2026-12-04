@@ -11,6 +11,7 @@ import type { ScheduledTask, ScheduledTasks } from '../navigation/scheduled-sour
 import { Guide } from './Guide.js';
 import { HeaderControls } from './HeaderControls.js';
 import { createSummaryUi, type SummaryUi } from './summary-state.js';
+import { createSummaryReader } from './summary-source.js';
 
 import { AgentRecord, SubagentsTab, agentsKind, type Refresh } from './Subagents.js';
 import { SidebarNotice, type createSidebarNotice } from '../workspace/SidebarNotice.js';
@@ -43,7 +44,8 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightResourceParamsMap { 'forge-changes': { readonly path?: string } }
 }
 
-export function registerRightPanels(ctx: Context, tree: TreeStore, commands: WorkspaceCommands, scheduledTasks: HostObservable<ScheduledTasks>, notice: NoticeStore): void {
+export function registerRightPanels(ctx: Context, tree: TreeStore, commands: WorkspaceCommands, scheduledTasks: HostObservable<ScheduledTasks>, notice: NoticeStore,
+  bridgePlacements: HostObservable<ReadonlyMap<string, string>>): void {
   const registry = ctx.sidebarRightTabs;
   const refresh: Refresh = id => ctx.sessions.refreshProjections(id);
   ctx.effect(() => registry.register({ id: agentsKind, kind: agentsKind, title: () => ctx.locale.bind('workbench')('agents') }));
@@ -105,6 +107,7 @@ export function registerRightPanels(ctx: Context, tree: TreeStore, commands: Wor
     subscribe: (listener: () => void) => ctx.slots.subscribe(header, listener),
   };
   const summaryUi = createSummaryUi(ctx);
+  const summaryReader = createSummaryReader(ctx);
   ctx.slots.inject('conversation.hero.frame', () => ctx.slots.register({
     name: 'conversation.hero.frame', id: 'dsh-workbench:summary-layout', locale: 'workbench',
     inject: () => ({ hooks: { notice: notice.source } }),
@@ -120,8 +123,9 @@ export function registerRightPanels(ctx: Context, tree: TreeStore, commands: Wor
       openScheduledTask: (sessionId: SessionId, id: ScheduledTask['id']) => {
         if (ctx.sidebarRight.mounted.getSnapshot() === sessionId) ctx.sidebarRight.openTab(scheduleTaskKind, { params: { sessionId, id } });
       },
-      openChat: ctx.uiWorkspace.openSession.bind(ctx.uiWorkspace), reveal: commands.reveal, summaryUi,
-      hooks: { nativeShare, nativeScheduleDetail, tabKinds, tree, scheduledTasks, forgeConnection, summary: summaryUi.source },
+      openChat: ctx.uiWorkspace.openSession.bind(ctx.uiWorkspace), reveal: commands.reveal, summaryUi, readSummary: summaryReader.read,
+      hooks: { nativeShare, nativeScheduleDetail, tabKinds, tree, scheduledTasks, forgeConnection, bridgePlacements,
+        summaryConnection: summaryReader.connection, summary: summaryUi.source },
     }),
   }, HeaderControls));
 }

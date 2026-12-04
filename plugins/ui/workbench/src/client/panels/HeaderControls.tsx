@@ -11,15 +11,24 @@ import type { TreeStore } from '../workspace/store.js';
 import { sessionGroups } from '../workspace/tree.js';
 import { Glyph } from '../workspace/Glyph.js';
 import { summaryDockMinWidth, type SummaryUi } from './summary-state.js';
+import { summaryDirectoryLabel } from './summary-paths.js';
+import { summaryCreatedChats } from './summary-context.js';
+import { useSummaryBaseline } from './summary-baseline.js';
+import type { ReadSummary } from './summary-source.js';
+import type {} from '../../summary-types.js';
+import type {} from '@deepseek-ai/dsh-working-directory';
 
 type HeaderProps = PropsRuntime<'conversation.session.header.utilities'> & PropsLocale<'workbench'> & InjectFace<{
   openChanges: (id: SessionId) => void;
   openScheduledTask: (sessionId: SessionId, id: ScheduledTask['id']) => void;
   refresh: Refresh; openAgent: (id: SessionId) => void; openChat: (id: SessionId) => void; reveal: (path: string) => Promise<void>;
   summaryUi: SummaryUi;
+  readSummary: ReadSummary;
   hooks: {
     tree: TreeStore; nativeShare: HostObservable<boolean>; nativeScheduleDetail: HostObservable<boolean>;
     summary: SummaryUi['source'];
+    bridgePlacements: HostObservable<ReadonlyMap<string, string>>;
+    summaryConnection: HostObservable<number>;
     tabKinds: HostObservable<readonly string[]>; scheduledTasks: HostObservable<ScheduledTasks>;
     forgeConnection: HostObservable<ForgeConnection | undefined>;
   };
@@ -68,33 +77,48 @@ function useLocalChanges({ sessionId, useTabKinds, useForgeConnection }: HeaderP
   return provided && snapshot && snapshot.connection === connection ? snapshot.changes : undefined;
 }
 
-function SummaryContents(props: HeaderProps) {
+export function SummaryContents(props: HeaderProps) {
   const { sessionId, useSessions, useSessionStatus, useWorkspaces, useTree, useScheduledTasks, useNativeScheduleDetail,
-    openScheduledTask, openChanges, openAgent, openChat, reveal, refresh, summaryUi, t } = props;
+    useBridgePlacements, useSummaryConnection, readSummary, openScheduledTask, openChanges, openAgent, openChat, reveal, refresh, summaryUi, t } = props;
   const groupState = { sessionId, summaryUi };
   const state = useSessions(value => value);
   const statuses = useSessionStatus(value => value);
-  const { rows, failed } = useAgentCatalog(state, sessionId, statuses, refresh);
+  const { rows, failed, pending } = useAgentCatalog(state, sessionId, statuses, refresh);
   const tree = useTree(value => value);
-  const workspaces = useWorkspaces(value => value.items);
-  const projects = workspaces.filter(project => project.workspaceId !== tree.ungroupedWorkspaceId);
+  const bridgePlacements = useBridgePlacements(value => value);
+  const workspaces = useWorkspaces(value => value);
+  const projects = workspaces.items.filter(project => project.workspaceId !== tree.ungroupedWorkspaceId);
   const session = state.byId[sessionId];
   const groups = sessionGroups(tree, projects.map(item => ({ id: item.workspaceId, sessionIds: item.sessionIds })),
-    session ? [session] : [], new Set());
+    session ? [session] : [], new Set(), bridgePlacements);
   const project = projects.find(item => groups.has(item.workspaceId));
   const savedFolders = project && tree.sourceFolders?.[project.workspaceId];
   const folders = project ? [...new Set([project.path, ...(savedFolders ?? [])])].filter(Boolean) : [];
-  const chats = state.ids.map(id => state.byId[id]).filter(chat => chat.parentId === sessionId && chat.origin !== 'subagent' && !chat.blank);
+  const projection = state.projectionsBySession[sessionId];
+  // Header cwd and project roots are immutable/original context, not the effective directory.
+  const liveDirectory = projection?.values.workingDirectory;
+  const liveCreated = projection?.values.workbenchCreatedChats;
+  const connection = useSummaryConnection(value => value);
+  const baseline = useSummaryBaseline(sessionId, connection, projection?.state === 'ready'
+    && (liveDirectory === undefined || liveCreated === undefined), readSummary);
+  const directory = liveDirectory === undefined ? baseline.value?.directory : liveDirectory;
+  const created = liveCreated === undefined ? baseline.value?.created : liveCreated;
+  const reading = !projection || projection.state === 'idle' || projection.state === 'loading' || baseline.pending;
+  const retrySummary = () => { baseline.retry(); return refresh(sessionId); };
+  const chats = summaryCreatedChats(state, sessionId, workspaces.archivedSessionIds, created?.ids ?? []);
   const tasks = useScheduledTasks(value => value);
   const scheduled = summaryScheduledTasks(tasks, sessionId);
   const canOpenTask = useNativeScheduleDetail(value => value);
   const taskTime = new Intl.DateTimeFormat(t('summaryTimeLocale'), { dateStyle: 'medium', timeStyle: 'short' });
   const changes = useLocalChanges(props);
+  const paths = [directory, changes?.root, ...folders].filter((path): path is string => typeof path === 'string');
+  const pathLabel = (path: string) => summaryDirectoryLabel(path, paths);
+  const directoryHeading = useId();
   const changesHeading = useId();
   const changesDescription = useId();
   const [openFailed, setOpenFailed] = useState(false);
 
-  const run = (action: () => void | Promise<void>) => {
+  const run = (action: () => unknown) => {
     setOpenFailed(false);
     try { void Promise.resolve(action()).catch(() => setOpenFailed(true)); }
     catch { setOpenFailed(true); }
@@ -126,6 +150,18 @@ function SummaryContents(props: HeaderProps) {
           : <div key={task.id} className="wb-summary-row" {...row}>{content}</div>;
       })}
     </SummaryGroup>}
+    <section data-summary-group="directory" aria-labelledby={directoryHeading}>
+      <h3 id={directoryHeading} className="wb-summary-heading">{t('summaryWorkingDirectory')}</h3>
+      <div className="wb-summary-items">
+        {typeof directory === 'string' ? <button type="button" className="wb-control wb-summary-row"
+          data-summary-working-directory={directory} title={directory} aria-label={`${t('summaryWorkingDirectory')} · ${directory}`}
+          onClick={() => run(() => reveal(directory))}>
+          <Glyph icon="project" /><span>{pathLabel(directory)}</span>
+        </button> : <p className="wb-summary-empty" role="status">{t(reading ? 'summaryDirectoryLoading' : 'summaryDirectoryUnavailable')}
+          {!reading && <button type="button" className="wb-control" onClick={() => run(retrySummary)}>{t('summaryRetry')}</button>}
+        </p>}
+      </div>
+    </section>
     {changes && <section data-summary-group="changes" aria-labelledby={changesHeading}>
       <h3 id={changesHeading} className="wb-summary-heading">{t('changes')}</h3>
       <div className="wb-summary-items">
@@ -135,17 +171,24 @@ function SummaryContents(props: HeaderProps) {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
             <rect x="4" y="3" width="16" height="18" rx="3" /><path d="M8 9h8m-4-4v8m-4 4h8" />
           </svg>
-          <span data-summary-checkout-label>{directoryName(changes.root)}</span>
+          <span className="wb-summary-task-label"><span data-summary-checkout-label>{pathLabel(changes.root)}</span>
+            <small>{t('summaryGitCheckout')}</small></span>
           {changes.counts && <span className="wb-summary-value"><b>+{changes.counts.added}</b> <em>−{changes.counts.deleted}</em></span>}
           <span id={changesDescription} hidden>{changes.root}{changes.counts ? ` · +${changes.counts.added} −${changes.counts.deleted}` : ''}</span>
         </button>
       </div>
     </section>}
-    {chats.length > 0 && <SummaryGroup {...groupState} kind="chats" label={t('createdChats')} count={chats.length}>
+    {(chats.length > 0 || !created || created.truncated) && <SummaryGroup {...groupState} kind="chats" label={t('createdChats')}
+      count={created ? chats.length : undefined} defaultOpen={!created}>
       {chats.map(chat => <button type="button" className="wb-control wb-summary-row" key={chat.id}
-        title={chat.displayTitle} onClick={() => run(() => openChat(chat.id))}>
-        <Glyph icon="new" /><span>{chat.displayTitle}</span>
+        data-summary-created-session={chat.id} disabled={!chat.available}
+        title={chat.title} onClick={() => run(() => openChat(chat.id))}>
+        <Glyph icon="new" /><span>{chat.title}</span>{!chat.available && <small>{t('summaryChatUnavailable')}</small>}
       </button>)}
+      {!created && <p className="wb-summary-empty" role="status">{t(reading ? 'summaryChatsLoading' : 'summaryChatsUnavailable')}
+        {!reading && <button type="button" className="wb-control" onClick={() => run(retrySummary)}>{t('summaryRetry')}</button>}
+      </p>}
+      {created?.truncated && <p className="wb-summary-empty">{t('summaryChatsPartial')}</p>}
     </SummaryGroup>}
     {rows.length > 0 && <SummaryGroup {...groupState} kind="agents" label={t('agents')} count={rows.length}>
       {rows.map(row => <button type="button" className="wb-control wb-summary-row" key={row.id}
@@ -155,15 +198,14 @@ function SummaryContents(props: HeaderProps) {
       </button>)}
       {retryAgents}
     </SummaryGroup>}
+    {!rows.length && pending.length > 0 && <p className="wb-summary-empty" role="status">{t('loadingAgentRecord')}</p>}
     {!rows.length && retryAgents}
     {folders.length > 0 && <SummaryGroup {...groupState} kind="project-folders" label={t('summaryProjectFolders')} count={folders.length} defaultOpen>
       {folders.map(path => <button type="button" className="wb-control wb-summary-row" aria-label={path}
         title={path} key={path} onClick={() => run(() => reveal(path))}>
-        <Glyph icon="project" /><span>{directoryName(path)}</span>
+        <Glyph icon="project" /><span>{pathLabel(path)}</span>
       </button>)}
     </SummaryGroup>}
-    {!scheduled.length && !changes && !chats.length && !rows.length && !failed.length && !folders.length
-      && <p className="wb-summary-empty">{t('noItems')}</p>}
     {openFailed && <span role="status">{t('openFailed')}</span>}
   </>;
 }
