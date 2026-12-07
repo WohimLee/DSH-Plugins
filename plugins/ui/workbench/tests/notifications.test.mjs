@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readTree } from '../lib/client/workspace/tree.js';
-import { acknowledgeNotification, acknowledgeRenderedReply, reconcileNotifications, markNotificationUnread } from '../lib/client/workspace/notifications.js';
+import { acknowledgeNotification, acknowledgeForegroundNotification, reconcileNotifications, markNotificationUnread } from '../lib/client/workspace/notifications.js';
 
 const facts = (id, reply, goal, nativeUnread, replyAt = reply, goalAt = goal) => ({ id, watermarks: { reply, replyAt, goal, goalAt }, nativeUnread });
 const hydrate = state => readTree(JSON.parse(JSON.stringify(state)));
@@ -21,7 +21,7 @@ test('upgrading accepts legacy unread and establishes historic projections witho
 
 test('a background series survives a missed whole run and reopening, and marking read only acknowledges observed events', () => {
   let state = reconcileNotifications(readTree({}), [facts('a', 5, -1), facts('b', -1, -1)]);
-  state = acknowledgeRenderedReply(state, 'b', 38);
+  state = acknowledgeForegroundNotification(state, 'b', 38, false);
   state = reconcileNotifications(hydrate(state), [facts('a', 108, -1), facts('b', 38, -1)]);
   check(state, ['a']);
   state = acknowledgeNotification(state, 'a', 108);
@@ -46,15 +46,16 @@ test('Goal completion has its own once-only pending mark even when a blue dot is
   check(reconcileNotifications(acknowledgeNotification(state, 'a'), [facts('a', 35, 55)]), []);
 });
 
-test('a selected conversation is not necessarily read and manual unread survives a settled tail', () => {
+test('an active conversation can acknowledge replies while preserving a manual dot in the same activation', () => {
   let state = reconcileNotifications(readTree({}), [facts('a', 4, -1)]);
   state = reconcileNotifications(state, [facts('a', 18, 17)]);
   check(state, ['a'], ['a']);
-  state = acknowledgeRenderedReply(state, 'a', 18);
+  state = acknowledgeForegroundNotification(state, 'a', 18, false);
   check(state, []);
   state = markNotificationUnread(state, 'a');
   state = reconcileNotifications(hydrate(state), [facts('a', 27, 17)]);
-  check(acknowledgeRenderedReply(state, 'a', 27), ['a']);
+  check(acknowledgeForegroundNotification(state, 'a', 27, false), ['a']);
+  check(acknowledgeForegroundNotification(state, 'a', 27, true), []);
 });
 
 test('a first reply committed during observation is unread regardless of signal order', () => {
@@ -81,82 +82,85 @@ test('a native transition alone cannot turn a baseline history or failed run int
   check(reconcile(readTree({}), facts('failed', -1, -1, true)), []);
 });
 
-test('an explicit read or a rendered tail suppresses a delayed first reply', () => {
+test('an explicit read or an observed foreground cursor suppresses a delayed first reply', () => {
   let state = acknowledgeNotification(readTree({}), 'read-before-frame', 1200);
-  state = acknowledgeRenderedReply(state, 'foreground', 29);
+  state = acknowledgeForegroundNotification(state, 'foreground', 29, false);
   state = reconcileNotifications(hydrate(state), [facts('read-before-frame', 14, -1, true, 1100),
     facts('foreground', 29, -1, true, 1150)], 1000);
   check(state, []);
   check(reconcileNotifications(state, [facts('read-before-frame', 33, -1, true, 1250)], 1000), ['read-before-frame']);
 });
 
-test('delayed frames from a hidden conversation survive returning Home and passive restore', () => {
+test('delayed events for a hidden conversation survive state restoration until foreground confirmation', () => {
   let state = reconcileNotifications(readTree({}), [facts('a', 7, -1)]);
   state = reconcileNotifications(state, [facts('a', 22, 24, false, 1100, 1200)]);
   check(state, ['a'], ['a']);
   state = reconcileNotifications(hydrate(state), [facts('a', 22, 24, false, 1100, 1200)]);
   check(state, ['a'], ['a']);
-  // Another Goal while the reader is still in older history stays pending.
+  // Both causes stay pending until this session is confirmed.
   state = reconcileNotifications(state, [facts('a', 40, 42, false, 1440, 1450)]);
-  check(acknowledgeRenderedReply(state, 'a', 40), ['a'], ['a']);
+  check(acknowledgeForegroundNotification(state, 'a', 40, false), []);
   check(acknowledgeNotification(state, 'a'), []);
 });
 
 
-test('early paint consumes delayed lower positions, never a newer unseen reply', () => {
-  let state = acknowledgeRenderedReply(readTree({}), 'a', 100);
+test('acknowledging the loaded history covers delayed events below that position', () => {
+  let state = acknowledgeForegroundNotification(readTree({}), 'a', 100, false);
   state = reconcileNotifications(hydrate(state), [facts('a', 90, -1)], 0);
   check(state, []);
   state = reconcileNotifications(state, [facts('a', 100, -1)]);
   check(state, []);
   state = reconcileNotifications(state, [facts('a', 110, -1)]);
-  check(acknowledgeRenderedReply(state, 'a', 100), ['a']);
-  check(acknowledgeRenderedReply(state, 'a', 110), []);
+  check(state, ['a']);
+  check(acknowledgeForegroundNotification(state, 'a', 100, false), []);
 });
 
-test('a painted reply acknowledges covered Goals without clearing manual or legacy unread', () => {
-  for (const starting of [readTree({ unread: ['a'] }), markNotificationUnread(readTree({}), 'a')]) {
-    let state = reconcileNotifications(starting, [facts('a', 10, 11)]);
-    state = reconcileNotifications(state, [facts('a', 30, 33)]);
-    check(acknowledgeRenderedReply(state, 'a', 30), ['a'], ['a']);
-    state = reconcileNotifications(state, [facts('a', 36, 33)]);
-    check(acknowledgeRenderedReply(hydrate(state), 'a', 36), ['a']);
-  }
-  const legacy = readTree({ unread: ['a'], notificationCursors: { a: { reply: 7, goal: 6, goalPending: true } } });
-  check(acknowledgeRenderedReply(legacy, 'a', 7), ['a']);
+test('foreground confirmation covers the observed Goal independently of the latest reply', () => {
+  const baseline = reconcileNotifications(readTree({}), [facts('a', 10, 11)]);
+  const pending = reconcileNotifications(baseline, [facts('a', 30, 33)]);
+  check(acknowledgeForegroundNotification(pending, 'a', 30, false), []);
+  const manual = markNotificationUnread(pending, 'a');
+  check(acknowledgeForegroundNotification(manual, 'a', 30, false), ['a']);
+
+  const legacy = readTree({ unread: ['a'], notificationCursors: { a: { reply: 7, goal: 6, goalPending: true, renderedReply: 4 } } });
+  assert.equal(legacy.notificationCursors.a.readThrough, 4);
+  check(acknowledgeForegroundNotification(legacy, 'a', 4, false), []);
 });
 
-test('a newer rendered answer consumes an older automatic dot even before its own projection arrives', () => {
+test('a newer loaded turn covers the previous automatic dot before its own projection arrives', () => {
   let state = reconcileNotifications(readTree({}), [facts('a', -1, -1)]);
   state = reconcileNotifications(state, [facts('a', 90, -1)]);
   check(state, ['a']);
-  state = acknowledgeRenderedReply(state, 'a', 100);
+  state = acknowledgeForegroundNotification(state, 'a', 100, false);
   check(state, []);
   check(reconcileNotifications(hydrate(state), [facts('a', 100, -1)]), []);
 });
 
 
-test('a Goal covered by a rendered reply cannot relight on a delayed projection', () => {
+test('a later Goal stays unread when it arrives after foreground confirmation', () => {
   const baseline = reconcileNotifications(readTree({}), [facts('a', 80, -1)]);
-  let state = hydrate(acknowledgeRenderedReply(baseline, 'a', 100));
+  let state = hydrate(acknowledgeForegroundNotification(baseline, 'a', 100, false));
   state = reconcileNotifications(state, [facts('a', 90, -1)]);
   check(reconcileNotifications(state, [facts('a', 100, 95)]), []);
   check(reconcileNotifications(state, [facts('a', 100, 101)]), ['a'], ['a']);
-  check(acknowledgeRenderedReply(reconcileNotifications(baseline, [facts('a', 100, 95)]), 'a', 100), []);
+  check(acknowledgeForegroundNotification(reconcileNotifications(baseline, [facts('a', 100, 95)]), 'a', 100, false), []);
   const empty = reconcileNotifications(readTree({}), [facts('a', -1, -1)]);
   const goalFirst = reconcileNotifications(empty, [facts('a', -1, 95)]);
   check(goalFirst, ['a'], ['a']);
-  check(reconcileNotifications(acknowledgeRenderedReply(goalFirst, 'a', 100), [facts('a', 100, 95)]), []);
+  check(reconcileNotifications(acknowledgeForegroundNotification(goalFirst, 'a', 100, false), [facts('a', 100, 95)]), []);
   const both = reconcileNotifications(baseline, [facts('a', 120, 95)]);
-  check(acknowledgeRenderedReply(both, 'a', 100), ['a']);
+  check(both, ['a'], ['a']);
+  const confirmed = acknowledgeForegroundNotification(both, 'a', 100, false);
+  check(confirmed, []);
+  check(reconcileNotifications(confirmed, [facts('a', 121, 95)]), ['a']);
 });
 
 test('explicit menu intents remain idempotent if automatic unread changes while the menu is open', () => {
   const baseline = reconcileNotifications(readTree({}), [facts('a', -1, -1)]);
   const notification = reconcileNotifications(baseline, [facts('a', 10, -1)]);
-  const rendered = acknowledgeRenderedReply(notification, 'a', 10);
+  const rendered = acknowledgeForegroundNotification(notification, 'a', 10, false);
   check(acknowledgeNotification(rendered, 'a', 12), []);
   const manual = markNotificationUnread(notification, 'a');
-  check(acknowledgeRenderedReply(manual, 'a', 10), ['a']);
+  check(acknowledgeForegroundNotification(manual, 'a', 10, false), ['a']);
   assert.equal(markNotificationUnread(manual, 'a'), manual);
 });

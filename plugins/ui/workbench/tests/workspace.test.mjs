@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTreeStore } from '../lib/client/workspace/store.js';
-import { acknowledgeRenderedReply } from '../lib/client/workspace/notifications.js';
+import { acknowledgeForegroundNotification } from '../lib/client/workspace/notifications.js';
 import { defaultSection, emptyTree, moveProject, moveSession, placeSession, projectGroups, readTree, sessionGroups, ungrouped }
   from '../lib/client/workspace/tree.js';
 
@@ -179,7 +179,7 @@ test('a delayed foreground reply keeps its classification after repeated panel s
       subscribe(fn) { panelListeners.add(fn); return () => panelListeners.delete(fn); },
     } }, uiSession: { sessionStatus: { getSnapshot: () => new Map(), subscribe: () => () => {} } } });
     // The first Home observation comes from the mounted/painted reply seat, not retention.
-    store.update(state => acknowledgeRenderedReply(state, id, 18));
+    store.update(state => acknowledgeForegroundNotification(state, id, 18, false));
     for (const activePanelId of ['plugins', null, 'scheduled']) {
       clock += 100;
       panel = { activePanelId };

@@ -161,7 +161,7 @@ export const workspaceStyles = `
 .wb-activity-line { display: flex; align-items: center; padding-inline-start: 6px; }
 .wb-activity-heading { display: flex; flex: 1; min-inline-size: 0; align-items: baseline; gap: 5px; }
 .wb-activity-heading > * { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wb-activity-heading > span { flex: 1; }
+.wb-activity-heading > span[title] { flex: 1; }
 .wb-activity-heading small { max-inline-size: 40%; }
 .wb-activity-heading small { color: var(--dsw-alias-label-secondary, #999); }
 .wb-activity-preview {
