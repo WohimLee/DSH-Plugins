@@ -103,7 +103,7 @@ class SyntheticAdapter extends LlmAdapter {
     options.signal?.throwIfAborted();
     const request = { sessionId: options.sessionId, provider: options.provider, model: options.model,
       reasoningEffort: options.reasoningEffort, messages: structuredClone(options.messages),
-      tools: options.tools?.map(tool => tool.name) ?? [] };
+      tools: options.tools?.map(tool => ({ name: tool.name, description: tool.description })) ?? [] };
     requests.push(request);
     const response = scripts.get(options.sessionId)?.shift();
     if (typeof response === 'function') yield* response(options);
@@ -423,8 +423,18 @@ try {
     assert.match(text(relays(target)[0].data), /agent relay, not a new human instruction/);
     const idleRequest = requests.find(request => request.sessionId === target.id);
     assert.ok(idleRequest, 'idle relay must reach the actual model adapter');
-    for (const name of names) assert.ok(idleRequest.tools.includes(name), `${name} absent from actual AgentLoop model-facing schema`);
-    assert.equal(idleRequest.tools.includes('session_create'), false, 'the isolated model request must not advertise the old bridge name');
+    const toolDescriptions = new Map(idleRequest.tools.map(tool => [tool.name, tool.description]));
+    for (const name of names) assert.ok(toolDescriptions.has(name), `${name} absent from actual AgentLoop model-facing schema`);
+    assert.equal(toolDescriptions.has('session_create'), false, 'the isolated model request must not advertise the old bridge name');
+    const createDescription = toolDescriptions.get('session_bridge_create');
+    assert.match(createDescription, /human user explicitly asks to open a new chat/);
+    assert.match(createDescription, /Keep work in the current session by default/);
+    assert.match(createDescription, /only when the user also authorized starting work/);
+    const sendDescription = toolDescriptions.get('session_send');
+    assert.match(sendDescription, /an idle target wakes and starts a turn/);
+    assert.match(sendDescription, /target needs to take action or learn a change that affects its work now/);
+    assert.match(sendDescription, /Use session_watch for status and session_read for history without waking/);
+    assert.match(sendDescription, /stop notices to sessions already finished/);
     const afterIdle = requests.length;
     await invoke(caller, 'session_list', { query: target.id });
     await invoke(caller, 'session_read', { sessionId: target.id });
@@ -433,7 +443,7 @@ try {
     const idleWait = await invoke(caller, 'session_watch', { targets: [{ sessionId: target.id, afterCursor: idleState.sessions[0].cursor }], timeoutMs: 30 });
     assert.equal(idleWait.timedOut, true);
     assert.equal(target.status, 'idle'); assert.equal(requests.length, afterIdle); assert.equal(turns(target).length, 1);
-    check('loaded idle read/list/watch remain passive and actual AgentLoop schemas include all scoped bridge tools');
+    check('loaded idle read/list/watch remain passive and the actual model request includes the explicit creation and actionable send guidance');
     const duplicate = await invoke(caller, 'session_send', { sessionId: target.id, message: 'idle relay sentinel', requestId: 'idle-one' });
     assert.equal(duplicate.duplicate, true); assert.equal(duplicate.messageId, idle.messageId);
     assert.equal(duplicate.placement, 'previously-accepted');
@@ -579,5 +589,5 @@ try {
   console.log(`SESSION_BRIDGE_RUNTIME_EVIDENCE ${JSON.stringify({ phase, runtimeVersion, pid: process.pid,
     node: process.version, installedPlugin: pluginURL.href, noActualInference: true,
     requests: requests.map(request => ({ sessionId: request.sessionId, provider: request.provider, model: request.model,
-      reasoningEffort: request.reasoningEffort, tools: request.tools })), mounted, checks })}`);
+      reasoningEffort: request.reasoningEffort, tools: request.tools.map(tool => tool.name) })), mounted, checks })}`);
 }
