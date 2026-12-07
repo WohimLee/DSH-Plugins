@@ -104,6 +104,13 @@ async function dismissSignIn() {
 }
 const centerX = box => box.x + box.width / 2;
 const centerY = box => box.y + box.height / 2;
+async function reachPhysicalBottom(scrollport) {
+  const floor = await scrollport.evaluate(scroller => {
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
+    return { viewport: scroller.clientHeight, gap: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop };
+  });
+  assert.ok(floor.viewport > 0 && floor.gap <= 1, `the visible Chat reached its physical bottom (${JSON.stringify(floor)})`);
+}
 function assertSameColumn(actual, expected, label) {
   assert.ok(actual && expected, `${label}: both elements must be visible`);
   assert.ok(Math.abs(centerX(actual) - centerX(expected)) <= 0.5,
@@ -298,6 +305,8 @@ async function checkUnreadRecovery() {
   const beta = row(betaId), history = row(historyId);
   const bell = page.getByRole('button', { name: 'View activity', exact: true });
   const bellDot = bell.locator('.wb-status-unread');
+  const activity = page.locator('[data-workbench-activity-list]');
+  const betaActivity = activity.getByRole('button', { name: /Workbench beta/ });
   const unread = row => row.getByRole('img', { name: 'Unread', exact: true });
   const complete = row => goalMark(row, 'complete');
   const open = async (target, title) => {
@@ -310,6 +319,22 @@ async function checkUnreadRecovery() {
   const openAlpha = () => open(row('workbench-test-alpha'), 'Workbench alpha');
   const openHistory = () => open(history, 'Workbench history');
   const chatReply = text => page.locator('[data-conversation-content]').getByText(text, { exact: true });
+  const chatScroll = page.locator('[data-conversation-content] [data-conversation-scroll]:visible');
+  const scrollGeometry = () => chatScroll.evaluate(scroller => ({
+    top: scroller.scrollTop, height: scroller.scrollHeight, viewport: scroller.clientHeight,
+    gap: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+  }));
+  const waitForScroll = (atBottom) => page.waitForFunction(wanted => {
+    const scroller = document.querySelector('[data-conversation-content] [data-conversation-scroll]');
+    if (!scroller?.clientHeight || scroller.scrollHeight - scroller.clientHeight < 400) return false;
+    const gap = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+    return wanted ? gap <= 1 : gap >= 300;
+  }, atBottom, { timeout: 8000 });
+  const scrollChat = async (atBottom) => {
+    await chatScroll.hover();
+    await page.mouse.wheel(0, atBottom ? 10_000 : -10_000);
+    await waitForScroll(atBottom);
+  };
   const menuMark = async (target, mark) => {
     await target.click({ button: 'right' });
     await page.getByRole('menuitem', { name: `Mark as ${mark}`, exact: true }).click();
@@ -334,6 +359,35 @@ async function checkUnreadRecovery() {
   const failures = [];
   const autoUnread = (label, target = beta) => marks(label, ['bell', bellDot, true], ['row unread', unread(target), true]);
   const read = (label, target = beta) => marks(label, ['bell', bellDot, false], ['row unread', unread(target), false], ['Goal check', complete(target), false]);
+  const navigateInHistory = async (reply, kind) => {
+    const keepUnread = async (entry, target = beta) => {
+      await chatReply(reply).waitFor();
+      await waitForScroll(false);
+      await autoUnread(`${kind} unread survives ${entry} while still reading history`, target);
+    };
+    await openBeta();
+    await keepUnread('re-clicking the selected conversation');
+    await openAlpha();
+    await openBeta();
+    await keepUnread('switching conversations and opening the project row again');
+    await openAlpha();
+    await page.getByRole('button', { name: 'Search sessions', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Search sessions', exact: true });
+    const query = dialog.getByRole('searchbox', { name: 'Search sessions', exact: true });
+    await query.fill('Workbench beta');
+    await dialog.getByRole('button', { name: /Workbench beta/ }).waitFor();
+    await query.press('Enter');
+    await dialog.waitFor({ state: 'detached' });
+    await beta.locator('[aria-current="true"]').waitFor();
+    await keepUnread('opening the session from Search');
+    await openAlpha();
+    await bell.click();
+    await betaActivity.click();
+    await betaActivity.and(page.locator('[aria-current="true"]')).waitFor();
+    await keepUnread('opening the session from Activity', betaActivity);
+    await bell.click();
+    await keepUnread('returning from Activity to the project list');
+  };
 
   if (!await beta.isVisible()) await tree.getByRole('button', { name: 'workspace', exact: true }).click();
   await openHistory();
@@ -352,34 +406,136 @@ async function checkUnreadRecovery() {
   await autoUnread('consecutive background turns preserve unread');
   await openBeta();
   await chatReply('Second consecutive background reply').waitFor();
-  await read('opening and reading the background chat acknowledges unread');
+  await scrollChat(true);
+  await read('reading the background chat at physical bottom acknowledges unread');
   await finish({ reply: 'Third background reply after acknowledgement' }, openAlpha);
   await autoUnread('a later background turn re-arms unread after reading');
   await openBeta();
   await chatReply('Third background reply after acknowledgement').waitFor();
-  await read('opening clears the later unread');
+  await scrollChat(true);
+  await read('reading at physical bottom clears the later unread');
 
   for (const [label, button, panel] of [
     ['Plugins', plugins, '[data-workbench-plugins-navigation]'],
     ['Scheduled', scheduled, '[data-workbench-scheduled-navigation]'],
   ]) {
     const reply = `Reply while ${label} hides the selected chat`;
-    await finish({ reply }, async () => {
-      await button.click();
-      await page.locator(panel).waitFor();
-      await tree.waitFor({ state: 'hidden' });
-    });
+    await scrollChat(false);
+    await button.click();
+    await page.locator(panel).waitFor();
+    await tree.waitFor({ state: 'hidden' });
+    await finish({ reply });
     await homeButton.click();
     await tree.waitFor();
-    await autoUnread(`${label} completion counts even when the host retains the selected chat`);
-    // Opening the other chat after checking Home ensures the next test starts clean.
-    await openBeta();
     await chatReply(reply).waitFor();
-    await read(`${label} unread can be acknowledged`);
+    await waitForScroll(false);
+    await autoUnread(`${label} completion stays unread when Home restores the selected chat at history`);
+    console.log(`${label} history scroll: ${JSON.stringify(await scrollGeometry())}`);
+    await scrollChat(true);
+    console.log(`${label} bottom scroll: ${JSON.stringify(await scrollGeometry())}`);
+    await read(`${label} unread clears at physical bottom without opening the chat again`);
+    if (failures.length) throw new Error(`Unread recovery regressions (${failures.length}):\n${failures.join('\n')}`);
   }
 
-  // Active Goal in another chat, manually unread before completion; leave Home
-  // so the tree and its projection consumers cannot observe the transition.
+  // Keep the same selected Chat, but read older history while the reply commits.
+  await scrollChat(false);
+  const selectedReply = 'Reply while selected Chat is scrolled up';
+  await finish({ reply: selectedReply });
+  await chatReply(selectedReply).waitFor();
+  await waitForScroll(false);
+  await autoUnread('a reply outside the current Chat viewport is unread even when its session is selected');
+  await navigateInHistory(selectedReply, 'Automatic');
+  await scrollChat(true);
+  await read('scrolling the selected Chat to bottom clears the automatic unread');
+
+  // A manual reminder is a separate source, not a bottom-of-chat receipt.
+  await scrollChat(false);
+  await menuMark(beta, 'unread');
+  const manualReply = 'Another reply while the selected Chat is manually unread';
+  await finish({ reply: manualReply });
+  await chatReply(manualReply).waitFor();
+  await waitForScroll(false);
+  await navigateInHistory(manualReply, 'Manual');
+  await scrollChat(true);
+  await autoUnread('reading the latest reply at bottom does not remove the manual unread');
+  await menuMark(beta, 'read');
+  await read('an explicit Mark as read removes the manual unread');
+
+  // Switching to Trajectory must not count as reaching Chat's latest reply.
+  await scrollChat(false);
+  const tabs = page.locator('[data-conversation-tabs]');
+  const trajectoryTab = tabs.getByRole('tab', { name: 'Trajectory', exact: true });
+  await trajectoryTab.click();
+  await page.locator('[data-trajectory-scroll]').waitFor();
+  assert.equal(await trajectoryTab.getAttribute('aria-selected'), 'true');
+  const trajectoryReply = 'Reply while Trajectory replaces the selected Chat';
+  await finish({ reply: trajectoryReply });
+  await autoUnread('Trajectory does not acknowledge a reply in the selected session');
+  await tabs.getByRole('tab', { name: 'Chat', exact: true }).click();
+  await chatReply(trajectoryReply).waitFor();
+  await waitForScroll(false);
+  await autoUnread('returning from Trajectory to Chat history preserves unread');
+  await scrollChat(true);
+  await read('the Trajectory reply clears only after reaching the actual Chat bottom');
+
+  // A foreground overlay can cover the latest reply without changing the Chat layout.
+  // Dismissing it should acknowledge the newly revealed reply even without another scroll.
+  await scrollChat(false);
+  const coveredReply = 'Reply covered at the physical Chat bottom';
+  await finish({ reply: coveredReply });
+  await chatReply(coveredReply).waitFor();
+  await autoUnread('the reply is unread before moving to the covered bottom');
+  await chatScroll.evaluate(scroller => {
+    const rect = scroller.getBoundingClientRect();
+    const overlay = document.createElement('button');
+    overlay.type = 'button';
+    overlay.textContent = 'Dismiss test overlay';
+    Object.assign(overlay.style, {
+      position: 'fixed', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`,
+      height: `${rect.height}px`, zIndex: '2147483647', background: '#222', color: 'white',
+    });
+    overlay.addEventListener('click', () => {
+      const geometry = () => [scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight];
+      const before = geometry();
+      overlay.remove();
+      scroller.dataset.testOverlayDismissal = JSON.stringify([before, geometry()]);
+    }, { once: true });
+    document.body.append(overlay);
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
+  });
+  await waitForScroll(true);
+  const coveredFloor = await scrollGeometry();
+  await page.evaluate(() => new Promise(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }));
+  await autoUnread('occluding Chat keeps the reply unread at physical bottom');
+  await page.getByRole('button', { name: 'Dismiss test overlay', exact: true }).click();
+  const [beforeDismissal, afterDismissal] = JSON.parse(await chatScroll.getAttribute('data-test-overlay-dismissal'));
+  assert.deepEqual(afterDismissal, beforeDismissal, 'the overlay dismissal itself does not scroll or resize Chat');
+  await read('uncovering the current Chat at bottom acknowledges without a second scroll');
+  assert.deepEqual(await scrollGeometry(), coveredFloor, 'acknowledging does not scroll or resize Chat');
+
+  const setWorkDetails = async (mode) => {
+    await page.locator('[data-slot="settings.launcher"] button[aria-haspopup="menu"]').click();
+    await page.getByRole('menuitem', { name: /Settings/ }).click();
+    const details = page.getByText('Work details', { exact: true }).locator('xpath=../..');
+    await details.getByRole('button', { name: /^(Compact|Standard|Detailed|Verbose)$/ }).click();
+    await page.getByRole('menu').getByText(mode, { exact: true }).click();
+    await details.getByRole('button', { name: mode, exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await details.waitFor({ state: 'hidden' });
+  };
+  await setWorkDetails('Compact');
+  await scrollChat(false);
+  const compactReply = 'Reply with native Compact work details';
+  await finish({ reply: compactReply });
+  await chatReply(compactReply).waitFor();
+  await autoUnread('native Compact work details preserves unread in history');
+  await scrollChat(true);
+  await read('native Compact work details acknowledges at physical Chat bottom');
+  await setWorkDetails('Detailed');
+
+  // Complete the other chat's Goal off Home, with a pre-existing manual reminder.
   await setSubagentFixture(`clear-goal:${historyId}`);
   await setSubagentFixture(`start-goal:${historyId}`);
   await menuMark(history, 'unread');
@@ -393,16 +549,18 @@ async function checkUnreadRecovery() {
   await marks('new Goal while panel is hidden and chat already unread', ['bell', bellDot, true],
     ['Recents unread', unread(history), true], ['Recents Goal check', complete(history), true]);
   await bell.click();
-  const activity = page.locator('[data-workbench-activity-list]');
   const historyActivity = activity.getByRole('button', { name: /Workbench history/ });
   await historyActivity.waitFor();
   await marks('new Goal and unread agree in Activity', ['Activity unread', unread(historyActivity), true],
     ['Activity Goal check', complete(historyActivity), true]);
   await historyActivity.click();
   await chatReply('New Recents Goal completion').waitFor();
-  await marks('opening from Activity clears both indicators', ['Activity Goal check', complete(historyActivity), false],
-    ['Activity unread', unread(historyActivity), false], ['bell', bellDot, false]);
+  await reachPhysicalBottom(chatScroll);
+  await marks('reading the Goal at bottom clears only the automatic Goal indicator',
+    ['Activity Goal check', complete(historyActivity), false], ['Activity unread', unread(historyActivity), true], ['bell', bellDot, true]);
   await bell.click();
+  await menuMark(history, 'read');
+  await read('Recents manual unread clears with the explicit menu only', history);
   await openBeta();
   await menuMark(history, 'unread');
   await autoUnread('manual unread still produces the normal blue dot', history);
@@ -413,14 +571,29 @@ async function checkUnreadRecovery() {
   await marks('the ordinary reply cannot re-light a consumed Goal', ['Recents Goal check', complete(history), false]);
   await openHistory();
   await chatReply('Ordinary reply after the Goal was read').waitFor();
-  await read('the later Recents reply clears normally', history);
+  await reachPhysicalBottom(chatScroll);
+  await read('reading the later Recents reply at bottom clears unread', history);
 
   await openBeta();
+  await scrollChat(false);
   await setSubagentFixture('start-goal');
-  await finish({ reply: 'Goal finished while its chat is visible', completeGoal: true });
-  await chatReply('Goal finished while its chat is visible').waitFor();
+  const scrolledGoalReply = 'Goal finished while its Chat is visible but scrolled up';
+  await finish({ reply: scrolledGoalReply, completeGoal: true });
+  await chatReply(scrolledGoalReply).waitFor();
+  await waitForScroll(false);
+  await marks('a Goal completion in selected Chat history shows both automatic indicators',
+    ['bell', bellDot, true], ['row unread', unread(beta), true], ['Goal check', complete(beta), true]);
+  await scrollChat(true);
+  await read('reading the Goal reply at physical bottom clears both automatic indicators');
+  await setSubagentFixture('clear-goal');
+
+  await setSubagentFixture('start-goal');
+  await finish({ reply: 'Goal finished while following the Chat bottom', completeGoal: true });
+  await chatReply('Goal finished while following the Chat bottom').waitFor();
+  await waitForScroll(true);
+  await read('a foreground Goal completion read at Chat bottom has no persistent badge');
   await openAlpha();
-  await read('a foreground Goal completion is already seen, not a persistent history badge');
+  await read('switching away after reading does not restore Goal or unread history');
 
   await plugins.click();
   const enabled = page.getByRole('switch', { name: /^Enable (?:DSH Workbench|dsh-workbench)$/ });
@@ -436,6 +609,7 @@ async function checkUnreadRecovery() {
   await autoUnread('hot remount reconciles a full turn missed while Workbench was disabled');
   await openBeta();
   await chatReply('Reply while Workbench is unmounted').waitFor();
+  await scrollChat(true);
   await read('reading after hot remount also suppresses the old Goal check');
   await openAlpha();
 
@@ -448,6 +622,7 @@ async function checkUnreadRecovery() {
   await autoUnread('reconnecting after a complete offline turn recovers unread');
   await openBeta();
   await chatReply('Reply with no browser connected').waitFor();
+  await scrollChat(true);
   await read('reading after reconnect acknowledges without restoring Goal history');
   if (failures.length) throw new Error(`Unread recovery regressions (${failures.length}):\n${failures.join('\n')}`);
 }
@@ -985,11 +1160,15 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await page.mouse.move(900, 200);
   assert.equal(await selectedActivityRow.getAttribute('aria-current'), 'true');
   await checkActivityText(selectedActivityRow, 'selected');
-  await bell.locator('.wb-status-unread').waitFor({ state: 'detached' });
+  await selectedActivityRow.getByRole('img', { name: 'Unread', exact: true }).waitFor();
+  await bell.locator('.wb-status-unread').waitFor();
   await bell.click();
-  await alpha.waitFor();
-  assert.equal(await alpha.locator('.wb-status-unread').count(), 0);
-  console.log('PASS unread hover preserves action positions, activity bell, unread priority and open acknowledgement.');
+  await unreadMark.waitFor();
+  await alpha.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as read', exact: true }).click();
+  await unreadMark.waitFor({ state: 'detached' });
+  await bell.locator('.wb-status-unread').waitFor({ state: 'detached' });
+  console.log('PASS unread hover preserves action positions and Activity selection preserves manual unread until explicitly marked read.');
 
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(host.url).origin });
   await alpha.click({ button: 'right' });
@@ -2198,6 +2377,11 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await spinner.waitFor();
   await recordMessage('running-fixture', 'idle');
   await spinner.waitFor({ state: 'detached' });
+  await beta.getByRole('img', { name: 'Unread', exact: true }).waitFor();
+  await beta.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as read', exact: true }).click();
+  await page.mouse.move(900, 200);
+  await scheduledMark(beta).waitFor();
   await recordMessage('schedule-clock-fixture', 'target:workbench-test-alpha');
   await beta.getByRole('button', { name: 'Workbench beta', exact: true }).click();
   await scheduledMark(alpha).waitFor();
@@ -2210,6 +2394,10 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await page.mouse.up();
   await exercisePendingInteraction(alpha, 'Workbench alpha', 'approval', { openFromActivity: true });
   await beta.getByRole('button', { name: 'Workbench beta', exact: true }).click();
+  await alpha.getByRole('img', { name: 'Unread', exact: true }).waitFor();
+  await alpha.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as read', exact: true }).click();
+  await page.mouse.move(900, 200);
   await scheduledMark(alpha).waitFor();
   await startSidebarDrag();
   await page.mouse.move(348, 200, { steps: 5 });
@@ -3055,6 +3243,8 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await assertGoalLayout(beta, 'complete', betaUnread);
   assert.ok(await bellUnread.isVisible(), 'the background Goal update does not read the completed turn');
   await openSummarySession(beta, 'Workbench beta', 'workbench-test-beta');
+  await summaryScroll.getByText(summaryGoalTurn.reply, { exact: true }).waitFor();
+  await reachPhysicalBottom(summaryScroll);
   await page.mouse.move(900, 200);
   await bellUnread.waitFor({ state: 'detached' });
   await betaUnread.waitFor({ state: 'detached' });
@@ -3342,7 +3532,7 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await page.goto(host.url);
   await tree.waitFor();
   await dismissSignIn();
-  // Keep Beta unopened: selecting it would warm the projection and acknowledge unread.
+  // Keep Beta unopened to exercise cold projection against persisted unread without warming its live Chat.
   await coldControlUnread.waitFor();
   await alpha.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Mark as read', exact: true }).click();
@@ -3914,8 +4104,7 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await saveFolderScreenshot(recentsRow, 'goal-recents-blocked-unread-dark');
   await exercisePendingInteraction(recentsRow, mixedTitle, 'question', { unread: recentUnreadColors, surface: 'recents' });
   await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
-  await recentClock.waitFor();
-  await assertGoalLayout(recentsRow, 'blocked', recentClock);
+  await assertGoalLayout(recentsRow, 'blocked', recentUnread);
   await exercisePendingInteraction(recentsRow, mixedTitle, 'plan-review', { goalPhase: 'blocked', surface: 'recents' });
   await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
   await recentGoalStage('complete-goal');

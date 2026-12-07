@@ -204,6 +204,14 @@ export async function apply(ctx, config) {
     return { turn: action === 'start' ? lastTurn + 1 : lastTurn };
   }
   if (config.unreadRecoveryOnly) {
+    const betaId = 'workbench-test-beta';
+    const beta = await ctx.sessionController.resolveAgent(betaId);
+    if ('error' in beta) throw new Error('Missing scrollable unread fixture');
+    if (!beta.agent.session.ownEvents().some(event => event.type === 'assistant/message')) {
+      const reply = Array.from({ length: 45 }, (_, index) => 'Previously read history paragraph ' + (index + 1)).join('\\n\\n');
+      await recordUnreadTurn({ action: 'start', sessionId: betaId, reply: 'scrollable history' });
+      await recordUnreadTurn({ action: 'finish', sessionId: betaId, reply });
+    }
     const sessionId = 'workbench-test-history';
     const result = await ctx.sessionController.resolveAgent(sessionId);
     if ('error' in result) throw new Error('Missing historical Goal fixture');

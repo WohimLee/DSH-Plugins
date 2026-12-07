@@ -80,12 +80,6 @@ export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<
   type SessionList = ReturnType<typeof source.getSnapshot>;
   type SessionId = SessionList['ids'][number];
   const observedSince = Date.now();
-  const visibleIntervals = new Map<string, { from: number; until: number }[]>();
-  const timing = { observedSince, wasVisible(id: string, at: number) {
-    return visibleIntervals.get(id)?.some(interval => at >= interval.from && at < interval.until) ?? false;
-  } };
-  let visibleSession: SessionId | undefined;
-  let visibleSince: number | undefined;
   const valid = (value: WorkbenchNotifications | undefined): value is WorkbenchNotifications => !!value
     && validWatermark(value.reply) && validWatermark(value.replyAt) && validWatermark(value.goal) && validWatermark(value.goalAt);
   const requested = new Set<SessionId>();
@@ -97,19 +91,6 @@ export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<
     const retained = snapshot.ids.find(id => (snapshot.byId[id]?.retainedBy?.mainView ?? 0) > 0);
     const selected = panel?.getSnapshot().activePanelId == null
       && (typeof document === 'undefined' || document.visibilityState !== 'hidden') ? retained : undefined;
-    // Passive host selection restore does not acknowledge existing reminders.
-    // Only Workbench open/read actions do; the current visible interval is
-    // used to suppress alerts for commits actually made while viewing it.
-    if (visibleSession !== selected) {
-      const now = Date.now();
-      if (visibleSession !== undefined && visibleSince !== undefined) {
-        const intervals = visibleIntervals.get(visibleSession) ?? [];
-        if (visibleSince < now) intervals.push({ from: visibleSince, until: now });
-        visibleIntervals.set(visibleSession, intervals);
-      }
-      visibleSession = selected;
-      visibleSince = selected === undefined ? undefined : now;
-    }
     const native = statuses.getSnapshot();
     const observed: NotificationObservation[] = [];
     for (const id of snapshot.ids) {
@@ -132,7 +113,7 @@ export function createTreeStore(ctx: Context, bridgePlacements?: HostObservable<
       }
       observed.push({ id, watermarks });
     }
-    store.update(s => reconcileNotifications(s, observed, selected, visibleSince, timing));
+    store.update(s => reconcileNotifications(s, observed, observedSince));
     if (repairing || !ctx.remote?.session?.projections || snapshot.phase !== 'ready') return;
     // On boot and reconnect, validate tracked cold checkpoints once. A cached
     // marker can lag the committed log after a Host exit. Read serially using

@@ -5,6 +5,9 @@ export interface NotificationCursor {
   reply?: number;
   goal?: number;
   goalPending?: true;
+  replyPending?: true;
+  unreadOrigin?: 'automatic' | 'manual';
+  renderedReply?: number;
   readAt?: number;
 }
 export interface NotificationObservation {
@@ -24,6 +27,9 @@ export function readNotificationCursors(value: unknown): Record<string, Notifica
     if (validWatermark(cursor.reply)) next.reply = cursor.reply;
     if (validWatermark(cursor.goal)) next.goal = cursor.goal;
     if (cursor.goalPending === true && next.goal !== undefined && next.goal >= 0) next.goalPending = true;
+    if (cursor.replyPending === true && next.reply !== undefined && next.reply >= 0) next.replyPending = true;
+    if (cursor.unreadOrigin === 'manual' || cursor.unreadOrigin === 'automatic') next.unreadOrigin = cursor.unreadOrigin;
+    if (validWatermark(cursor.renderedReply) && cursor.renderedReply >= 0) next.renderedReply = cursor.renderedReply;
     if (validWatermark(cursor.readAt) && cursor.readAt >= 0) next.readAt = cursor.readAt;
     return Object.keys(next).length ? [[id, next]] : [];
   }));
@@ -34,25 +40,53 @@ export function acknowledgeNotification(state: TreeState, id: string, at = Date.
   const cursor = cursors?.[id];
   const unread = state.unread;
   const readAt = Math.max(cursor?.readAt ?? -1, at);
-  if (cursor?.readAt === readAt && !cursor.goalPending && !unread?.includes(id)) return state;
-  const { goalPending: _discard, ...seen } = cursor ?? {};
+  if (cursor?.readAt === readAt && !cursor.goalPending && !cursor.replyPending && !cursor.unreadOrigin && !unread?.includes(id)) return state;
+  const { goalPending: _goal, replyPending: _reply, unreadOrigin: _origin, ...seen } = cursor ?? {};
   return { ...state,
     ...(unread?.includes(id) ? { unread: unread.filter(value => value !== id) } : {}),
     notificationCursors: { ...cursors, [id]: { ...seen, readAt } },
   };
 }
 
-export function toggleNotificationUnread(state: TreeState, id: string): TreeState {
-  return state.unread?.includes(id) ? acknowledgeNotification(state, id) : { ...state, unread: [...(state.unread ?? []), id] };
+export function markNotificationUnread(state: TreeState, id: string): TreeState {
+  const cursor = state.notificationCursors?.[id];
+  const alreadyUnread = state.unread?.includes(id);
+  if (alreadyUnread && cursor?.unreadOrigin === 'manual') return state;
+  return { ...state, unread: alreadyUnread ? state.unread : [...(state.unread ?? []), id], notificationCursors: {
+    ...state.notificationCursors, [id]: { ...cursor, unreadOrigin: 'manual' },
+  } };
 }
 
-interface NotificationTiming {
-  observedSince: number;
-  wasVisible?(id: string, at: number): boolean;
+const coversReply = (cursor: NotificationCursor | undefined, seq: number) =>
+  cursor?.replyPending === true && (cursor.reply ?? Infinity) <= seq;
+const coversGoal = (cursor: NotificationCursor | undefined, seq: number) =>
+  cursor?.goalPending === true && (cursor.goal ?? Infinity) <= seq;
+
+export function pendingAtRenderedReply(state: TreeState, id: string, seq: number): boolean {
+  const cursor = state.notificationCursors?.[id];
+  return coversReply(cursor, seq) || coversGoal(cursor, seq);
+}
+
+/** Consume only automatically raised notices actually covered by a rendered reply. */
+export function acknowledgeRenderedReply(state: TreeState, id: string, seq: number): TreeState {
+  const cursor = state.notificationCursors?.[id];
+  const replyCovered = coversReply(cursor, seq);
+  const goalCovered = coversGoal(cursor, seq);
+  const renderedReply = Math.max(cursor?.renderedReply ?? -1, seq);
+  if (!replyCovered && !goalCovered && renderedReply === cursor?.renderedReply) return state;
+  const goalPending = goalCovered ? undefined : cursor?.goalPending;
+  const replyPending = replyCovered ? undefined : cursor?.replyPending;
+  const clearBlue = (replyCovered || goalCovered) && cursor?.unreadOrigin === 'automatic' && !goalPending && !replyPending;
+  return { ...state,
+    unread: clearBlue ? state.unread?.filter(entry => entry !== id) : state.unread,
+    notificationCursors: { ...state.notificationCursors, [id]: {
+      ...cursor, renderedReply, goalPending, replyPending, unreadOrigin: clearBlue ? undefined : cursor?.unreadOrigin,
+    } },
+  };
 }
 
 export function reconcileNotifications(state: TreeState, observations: Iterable<NotificationObservation>,
-  visibleSession?: string, visibleSince?: number, timing?: NotificationTiming): TreeState {
+  observedSince = Infinity): TreeState {
   const unread = new Set(state.unread);
   let nextCursors: Record<string, NotificationCursor> | undefined;
   let unreadChanged = false;
@@ -65,21 +99,29 @@ export function reconcileNotifications(state: TreeState, observations: Iterable<
     // or refer to a failed run. A first successful commit made during this
     // observer's lifetime is itself evidence; older first values are baselines.
     const firstReply = previous?.reply === undefined && reply >= 0
-      && timing !== undefined && watermarks.replyAt >= timing.observedSince;
+      && watermarks.replyAt >= observedSince;
     const newReply = firstReply || (previous?.reply !== undefined && reply > previous.reply);
     const newGoal = previous?.goal !== undefined && goal > previous.goal;
-    const shouldNotify = (at: number) => at > (previous?.readAt ?? -1)
-      && !timing?.wasVisible?.(id, at)
-      && (id !== visibleSession || (visibleSince !== undefined && at < visibleSince));
-    const newUnreadGoal = newGoal && shouldNotify(watermarks.goalAt);
-    if ((newUnreadGoal || (newReply && shouldNotify(watermarks.replyAt))) && !unread.has(id)) {
+    // Selection does not mean the reader saw the update: they can be up in
+    // history. Only explicit read or a painted tail can cover it.
+    const unseen = (seq: number, at: number) => seq > (previous?.renderedReply ?? -1) && at > (previous?.readAt ?? -1);
+    const newUnreadGoal = newGoal && unseen(goal, watermarks.goalAt);
+    const newUnreadReply = newReply && unseen(reply, watermarks.replyAt);
+    const newUnread = newUnreadGoal || newUnreadReply;
+    const wasUnread = unread.has(id);
+    if (newUnread && !wasUnread) {
       unread.add(id);
       unreadChanged = true;
     }
     const goalPending = newGoal ? newUnreadGoal || undefined : previous?.goalPending;
-    if (reply !== previous?.reply || goal !== previous?.goal || goalPending !== previous?.goalPending) {
+    const replyPending = newUnreadReply ? true : previous?.replyPending;
+    // A pre-upgrade blue dot has no reliable source, even when its Goal bit
+    // is known. Never erase that blue dot just because an automatic cue joins.
+    const unreadOrigin = newUnread ? wasUnread ? previous?.unreadOrigin : 'automatic' : previous?.unreadOrigin;
+    if (reply !== previous?.reply || goal !== previous?.goal || goalPending !== previous?.goalPending || replyPending !== previous?.replyPending
+      || unreadOrigin !== previous?.unreadOrigin) {
       nextCursors ??= { ...state.notificationCursors };
-      nextCursors[id] = { ...previous, reply, goal, goalPending };
+      nextCursors[id] = { ...previous, reply, goal, goalPending, replyPending, unreadOrigin };
     }
   }
   if (!nextCursors && !unreadChanged) return state;

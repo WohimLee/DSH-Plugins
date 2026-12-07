@@ -49,6 +49,10 @@ test('Client factory preserves native slot owners; disposal restores native navi
   core.register({ name: 'conversation.chat.node', key: 'question-reply' }, NativeReply);
   core.register({ name: 'conversation.chat.node', key: 'tool-call' }, NativeTool);
   core.register({ name: 'conversation.chat.node', key: 'turn-trigger', locale: 'chat' }, NativeTrigger);
+  const NativeTurnTail = () => null;
+  core.register({ name: 'conversation.chat.node', key: 'turn-tail', children: {
+    'conversation.chat.turnTail': { kind: 'list', scope: 'session' },
+  } }, NativeTurnTail);
   const chatEntry = key => core.entriesOfSlot('conversation.chat.node').find(entry => entry.options.key === key)?.component;
   core.registerFactory({ name: 'conversation.chat.user.content', scope: 'session', locale: 'chat', children: {
     'conversation.chat.user.images': { kind: 'single', scope: 'session' },
@@ -108,6 +112,8 @@ test('Client factory preserves native slot owners; disposal restores native navi
     assert.notEqual(chatEntry('question-reply'), NativeReply);
     assert.notEqual(chatEntry('turn-trigger'), NativeTrigger);
     assert.equal(chatEntry('tool-call'), NativeTool);
+    assert.equal(chatEntry('turn-tail'), NativeTurnTail);
+    assert.equal(core.entriesOfSlot('conversation.chat.turnTail')[0].options.id, 'dsh-workbench:read-at-tail');
     assert.ok(events.get('connection/reset')?.size > 0, 'Summary owns an explicit connection invalidation listener');
   } finally { for (const off of cleanups.reverse()) await off(); }
   for (const slot of ['main', 'sidebar.panellist', 'shell.overlay', 'sidebar.session.action', 'conversation.session.header.utilities', 'conversation.hero.frame', 'sidebar.right.tab.guide', 'sidebar.right.pane.tab.title', 'conversation.input.left']) {
@@ -120,5 +126,7 @@ test('Client factory preserves native slot owners; disposal restores native navi
   assert.equal(chatEntry('question-reply'), NativeReply);
   assert.equal(chatEntry('turn-trigger'), NativeTrigger);
   assert.equal(chatEntry('tool-call'), NativeTool);
+  assert.equal(chatEntry('turn-tail'), NativeTurnTail);
+  assert.equal(core.entriesOfSlot('conversation.chat.turnTail').length, 0);
   assert.ok([...events.values()].every(listeners => listeners.size === 0), 'unload releases Summary connection listeners');
 });

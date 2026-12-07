@@ -1,4 +1,4 @@
-import { acknowledgeNotification, toggleNotificationUnread } from './notifications.js';
+import { acknowledgeNotification, markNotificationUnread } from './notifications.js';
 import { goalMark, runningTaskSessions, taskGoal, type GoalMark } from './task-status.js';
 import { Glyph, type Icon } from './Glyph.js';
 import { ActivityList } from './ActivityList.js';
@@ -326,7 +326,10 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
     const session = sessions.byId[id];
     const destination = [{ id: ungrouped, label: t('ungrouped') },
       ...[...projects.values()].map(project => ({ id: String(project.workspaceId), label: project.title }))];
-    const setRead = () => save(state => toggleNotificationUnread(state, id));
+    // The menu label is captured when opened; enact that choice even if a
+    // reply arrives or the visible tail is acknowledged before the click.
+    const setRead = () => save(state => (tree.unread?.includes(id)
+      ? acknowledgeNotification(state, id) : markNotificationUnread(state, id)));
     const shortcut = (command: string) => id === active ? commands.shortcut(command) : undefined;
     const link = commands.sessionLink(id);
     const entries: MenuEntry[] = [
@@ -364,10 +367,6 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
     return entries;
   };
 
-  const openChat = (id: SessionId) => {
-    openSession(id);
-    save(state => acknowledgeNotification(state, id));
-  };
   const rows = (project: string, depth: number) => (chatGroups.get(project) ?? [])
     .map(id => sessions.byId[id as SessionId])
     .filter(session => !archived.has(session.id) && (!session.blank || session.title))
@@ -382,7 +381,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
         dragProps={drag.row({ kind: 'session', id: session.id, parent: project })}
         drop={drag.highlight?.id === session.id ? drag.highlight.placement : undefined}
         menu={event => openMenu(event, t('sessionMenu'), sessionMenu(session.id, project))}
-        open={() => openChat(session.id)}
+        open={() => openSession(session.id)}
         toggle={() => { void togglePin(session.id); }} t={t} useSessionAccess={useSessionAccess} />;
     });
 
@@ -513,7 +512,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
     for (const id of ids) projectNames.set(id, projects.get(project)?.title ?? t('ungrouped'));
   }
   return <>{activityOpen && <ActivityList sessions={sessions} statuses={statuses} runningTasks={runningTasks} archived={archived} unread={tree.unread ?? []} notifications={tree.notificationCursors}
-    active={onConversation ? active : undefined} projects={projectNames} scheduledSessions={scheduledSessions} open={openChat} preview={commands.replyPreview} requestGoal={requestGoal} t={t} />}
+    active={onConversation ? active : undefined} projects={projectNames} scheduledSessions={scheduledSessions} open={openSession} preview={commands.replyPreview} requestGoal={requestGoal} t={t} />}
     <div hidden={activityOpen} ref={bindScrollerRef} className="wb-tree" aria-label={t('projects')} data-workbench-tree>
     {draft && nameSection(draft)}
     {tree.sections.map(section => {

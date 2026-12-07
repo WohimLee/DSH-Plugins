@@ -32,7 +32,7 @@
 | --- | --- | --- | --- | --- |
 | [dsh-markdown-preview](../plugins/ui/markdown-preview/README.md) | 0.1.0 | 在 DSH 右栏原文件标签一键切换 Markdown 预览和只读源码。 | 0.2.2-rc.5 | verified / unverified / unsupported |
 | [dsh-model-picker](../plugins/ui/model-picker/README.md) | 0.2.9 | 为 DSH 提供厂商模型选择、连接管理与账号用量。 | 0.2.2-rc.5 | verified / verified / unsupported |
-| [dsh-workbench](../plugins/ui/workbench/README.md) | 0.5.68 | 为 DSH 提供常驻功能栏与 Codex 风格工作台布局，复用原生会话和扩展入口。 | 0.2.2-rc.5 | verified / verified / unsupported |
+| [dsh-workbench](../plugins/ui/workbench/README.md) | 0.5.69 | 为 DSH 提供常驻功能栏与 Codex 风格工作台布局，复用原生会话和扩展入口。 | 0.2.2-rc.5 | verified / verified / unsupported |
 
 ## 图像、语音与文档（media）
 

@@ -19,6 +19,7 @@ import { registerZoom } from './appearance/zoom.js';
 import { installAppearance } from './appearance/install.js';
 import { messages } from './messages.js';
 import { QuestionReply } from './conversation/QuestionReply.js';
+import { registerReadAtTail } from './conversation/ReadAtTail.js';
 import { registerTurnTriggers } from './conversation/turn-trigger-register.js';
 import { registerQuestionCoexist } from './conversation/question-coexist-register.js';
 import { registerUnnamedQuestionCoexist } from './conversation/unnamed-question-register.js';
@@ -31,7 +32,6 @@ import { SectionAction } from './workspace/SectionAction.js';
 import { WorkspaceTree } from './workspace/WorkspaceTree.js';
 import { createSidebarNotice } from './workspace/SidebarNotice.js';
 import { createTreeStore } from './workspace/store.js';
-import { acknowledgeNotification } from './workspace/notifications.js';
 import { createViewToggle, registerWorkspaceView } from './workspace/view.js';
 
 export const inject = ['slots', 'layout', 'uiSession', 'uiWorkspace', 'locale', 'remoteAccess', 'sessions', 'workspaces', 'sidebarRight', 'sidebarRightTabs', 'remote', 'remote.workspace', 'remote.workspaceFiles', 'remote.session', 'remote.directoryPicker'];
@@ -56,6 +56,7 @@ function assemble(ctx: Context): void {
   ctx.effect(() => installAppearance());
   const bridgePlacements = bridgeWorkspaces(ctx);
   const tree = createTreeStore(ctx, bridgePlacements);
+  registerReadAtTail(ctx, tree);
   const activity = createViewToggle();
   const scheduledTasks = scheduledSource(ctx);
   const notice = createSidebarNotice(ctx);
@@ -116,10 +117,7 @@ function assemble(ctx: Context): void {
     inject: () => ({
       newSection: () => { activity.set(false); drafts.begin({ kind: 'section' }); },
       search: (...args: Parameters<typeof ctx.sessions.search>) => ctx.sessions.search(...args),
-      async openSession(id: Parameters<typeof ctx.uiWorkspace.openSession>[0]) {
-        await ctx.uiWorkspace.openSession(id);
-        if (typeof id === 'string') tree.update(state => acknowledgeNotification(state, id));
-      },
+      openSession: ctx.uiWorkspace.openSession.bind(ctx.uiWorkspace),
       toggleActivity: () => activity.set(!activity.getSnapshot()),
       hooks: { sources, nativeView: view.native, activity, tree },
     }),
