@@ -327,7 +327,7 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
     const destination = [{ id: ungrouped, label: t('ungrouped') },
       ...[...projects.values()].map(project => ({ id: String(project.workspaceId), label: project.title }))];
     // The menu label is captured when opened; enact that choice even if a
-    // reply arrives or the visible tail is acknowledged before the click.
+    // reply arrives or foreground read state changes before the click.
     const setRead = () => save(state => (tree.unread?.includes(id)
       ? acknowledgeNotification(state, id) : markNotificationUnread(state, id)));
     const shortcut = (command: string) => id === active ? commands.shortcut(command) : undefined;

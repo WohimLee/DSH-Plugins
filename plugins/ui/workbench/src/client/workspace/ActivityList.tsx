@@ -34,6 +34,7 @@ function ActivityRow({ chat, project, status, unread, running, active, scheduled
     aria-description={tailDescription(t, pending, unread, goal, running, scheduled)} onClick={() => open(chat.id)}>
     <span className="wb-activity-line">
       <span className="wb-activity-heading">
+        {unread && (running || pending) && <span className="wb-status-unread" data-wb-activity-unread aria-hidden="true" />}
         <span title={chat.displayTitle}>{chat.displayTitle}</span><small title={project}>{project}</small>
       </span>
       <SessionTail scheduled={scheduled} running={running} unread={unread} pending={pending} goal={goal} requestGoal={requestGoal} t={t} />

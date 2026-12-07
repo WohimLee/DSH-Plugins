@@ -113,7 +113,7 @@ test('Client factory preserves native slot owners; disposal restores native navi
     assert.notEqual(chatEntry('turn-trigger'), NativeTrigger);
     assert.equal(chatEntry('tool-call'), NativeTool);
     assert.equal(chatEntry('turn-tail'), NativeTurnTail);
-    assert.equal(core.entriesOfSlot('conversation.chat.turnTail')[0].options.id, 'dsh-workbench:read-at-tail');
+    assert.ok(core.entriesOfSlot('conversation.session.header.utilities').some(entry => entry.options.id === 'dsh-workbench:foreground-read'));
     assert.ok(events.get('connection/reset')?.size > 0, 'Summary owns an explicit connection invalidation listener');
   } finally { for (const off of cleanups.reverse()) await off(); }
   for (const slot of ['main', 'sidebar.panellist', 'shell.overlay', 'sidebar.session.action', 'conversation.session.header.utilities', 'conversation.hero.frame', 'sidebar.right.tab.guide', 'sidebar.right.pane.tab.title', 'conversation.input.left']) {

@@ -19,7 +19,7 @@ import { registerZoom } from './appearance/zoom.js';
 import { installAppearance } from './appearance/install.js';
 import { messages } from './messages.js';
 import { QuestionReply } from './conversation/QuestionReply.js';
-import { registerReadAtTail } from './conversation/ReadAtTail.js';
+import { registerForegroundRead } from './conversation/ForegroundRead.js';
 import { registerTurnTriggers } from './conversation/turn-trigger-register.js';
 import { registerQuestionCoexist } from './conversation/question-coexist-register.js';
 import { registerUnnamedQuestionCoexist } from './conversation/unnamed-question-register.js';
@@ -27,7 +27,7 @@ import { LocalFilePreview } from './conversation/LocalFilePreview.js';
 import { registerRightPanels } from './panels/register.js';
 import { contribution } from '../remote.js';
 import { createDrafts } from './workspace/drafts.js';
-import { workspaceCommands } from './workspace/commands.js';
+import { workspaceCommands, type SessionId } from './workspace/commands.js';
 import { SectionAction } from './workspace/SectionAction.js';
 import { WorkspaceTree } from './workspace/WorkspaceTree.js';
 import { createSidebarNotice } from './workspace/SidebarNotice.js';
@@ -56,7 +56,11 @@ function assemble(ctx: Context): void {
   ctx.effect(() => installAppearance());
   const bridgePlacements = bridgeWorkspaces(ctx);
   const tree = createTreeStore(ctx, bridgePlacements);
-  registerReadAtTail(ctx, tree);
+  const confirmRepeatOpen = registerForegroundRead(ctx, tree);
+  const openSession = (id: SessionId) => {
+    confirmRepeatOpen(id);
+    ctx.uiWorkspace.openSession(id);
+  };
   const activity = createViewToggle();
   const scheduledTasks = scheduledSource(ctx);
   const notice = createSidebarNotice(ctx);
@@ -97,7 +101,7 @@ function assemble(ctx: Context): void {
     name: 'sidebar.workspaces', priority: -100, locale: 'workbench',
     inject: () => ({
       updateTree: tree.update,
-      openSession: ctx.uiWorkspace.openSession.bind(ctx.uiWorkspace),
+      openSession,
       commands: workspaceCommands(ctx, lifetime.signal),
       drafts,
       setNotice: notice.show,
@@ -117,7 +121,7 @@ function assemble(ctx: Context): void {
     inject: () => ({
       newSection: () => { activity.set(false); drafts.begin({ kind: 'section' }); },
       search: (...args: Parameters<typeof ctx.sessions.search>) => ctx.sessions.search(...args),
-      openSession: ctx.uiWorkspace.openSession.bind(ctx.uiWorkspace),
+      openSession,
       toggleActivity: () => activity.set(!activity.getSnapshot()),
       hooks: { sources, nativeView: view.native, activity, tree },
     }),
@@ -126,7 +130,10 @@ function assemble(ctx: Context): void {
     const unread = useTree(current => current.unread);
     const archived = props.useWorkspaces(current => current.archivedSessionIds);
     const sessions = props.useSessions(current => current);
-    const pending = sessions.ids.some(id => unread?.includes(id) && !archived.includes(id) && sessions.byId[id].origin !== 'subagent');
+    const pending = sessions.ids.some(id => {
+      const chat = sessions.byId[id];
+      return unread?.includes(id) && !archived.includes(id) && chat.origin !== 'subagent' && (!chat.blank || !!chat.title);
+    });
     const source = useSources(state => state.selected);
     const native = useNativeView(current => current);
     return source === 'dsh' ? <SectionAction {...props} activityOpen={activityOpen} pending={pending} inline={!native} /> : null;
