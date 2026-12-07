@@ -4,6 +4,7 @@ import { createRequire, registerHooks } from 'node:module';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { collaborationCases } from './collaboration-cases.mjs';
 
 // Standalone production-service integration, not a fake Context or private testkit.
 // Invoked twice by host.mjs: seed writes real JSONL, verify starts a NEW process.
@@ -32,6 +33,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 const load = name => import(pathToFileURL(host.resolve(`@deepseek-ai/${name}`)).href);
 const { Context } = await load('cordis');
 const { LlmRuntime, LlmAdapter, createUserMessage } = await load('dsh-llm');
+const { NativeToolExecutor } = await load('dsh-tool-executor-native');
 const Plugin = await import(new URL('index.js', pluginURL));
 const defaultPreset = 'bridge-default', selectedPreset = 'bridge-selected';
 const presetPersona = 'BRIDGE_NON_DEFAULT_PRESET_PERSONA';
@@ -57,6 +59,11 @@ const services = [
   ['dsh-user-approval', { policy: 'never' }], ['dsh-permission-presets'],
   ['dsh-session-title', { fallbackMaxWords: 12, fallbackMaxBytes: 96, maxTitleBytes: 480 }],
   ['dsh-api-session-controller', { nativeOpen: false }],
+  ['dsh-subagent'], ['dsh-subagent-spawn-in-process', { providerName: 'spawn' }],
+  ['dsh-subagent-fork-in-process', { providerName: 'fork' }],
+  ['dsh-tool-subagent', { provider: 'spawn', toolName: 'subagent' }],
+  ['dsh-tool-subagent', { provider: 'fork', toolName: 'subagent_fork' }],
+  ['dsh-tool-subagent-control'], ['dsh-goal'], ['dsh-tool-goal'],
 ];
 const ctx = new Context();
 const mounted = [];
@@ -67,6 +74,11 @@ const coldId = 'bridge-host-cold';
 const coldBody = 'COLD_HISTORY_SENTINEL';
 const persistedRelayTarget = 'bridge-host-persisted-relay';
 const persistedRelay = { sessionId: persistedRelayTarget, message: 'persisted relay sentinel', requestId: 'persisted-relay' };
+const launchInput = {
+  title: 'Explicit first-task handoff',
+  initialPrompt: 'Run the isolated synthetic first task.',
+  requestId: 'bridge-first-task',
+};
 const selectedModel = 'non-default-synthetic-model';
 const selectedEffort = 'synthetic-high';
 const names = ['session_list', 'session_read', 'session_send', 'session_watch', 'session_bridge_create', 'session_bridge_list_workspaces'];
@@ -103,7 +115,7 @@ class SyntheticAdapter extends LlmAdapter {
     options.signal?.throwIfAborted();
     const request = { sessionId: options.sessionId, provider: options.provider, model: options.model,
       reasoningEffort: options.reasoningEffort, messages: structuredClone(options.messages),
-      tools: options.tools?.map(tool => ({ name: tool.name, description: tool.description })) ?? [] };
+      tools: structuredClone(options.tools ?? []) };
     requests.push(request);
     const response = scripts.get(options.sessionId)?.shift();
     if (typeof response === 'function') yield* response(options);
@@ -144,6 +156,70 @@ function assertScoped(agent, expected = true) {
   // This isolated host omits the host-owned session_create tool.
   assert.equal(agent.ctx.tools.get('session_create', agent), undefined, `bridge registered the old name for ${agent.id}`);
 }
+
+async function checkCollaborationDescriptions(cwd) {
+  const exportFile = process.env.DSH_COLLABORATION_REQUESTS;
+  const pairs = [];
+  for (const [group, { descriptions, fixedDescriptions = {}, guidance, prompts }] of Object.entries(collaborationCases)) {
+    for (const { name, text: prompt, expected } of prompts) {
+      const variants = [];
+      for (const variant of ['control', 'candidate']) {
+        const { agent } = await create(`collaboration-${group}-${name}-${variant}`, cwd);
+        const native = new NativeToolExecutor(agent.ctx);
+        const overrides = variant === 'candidate' ? { ...fixedDescriptions, ...descriptions } : fixedDescriptions;
+        agent.ctx.tools.setExecutor({
+          describe(definitions) {
+            const selected = definitions.map(definition => Object.hasOwn(overrides, definition.name)
+              ? { ...definition, description: overrides[definition.name] }
+              : definition);
+            return native.describe(selected);
+          },
+          execute(batch) { return native.execute(batch); },
+        });
+        if (variant === 'candidate' && guidance) {
+          agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+            const assembled = await next();
+            const section = assembled.sections.find(item => item.name === 'tool:goal');
+            assert.ok(section?.text.includes(guidance.before), 'native Goal trigger has changed');
+            return { ...assembled, sections: assembled.sections.map(item => item === section
+              ? { ...item, text: item.text.replace(guidance.before, guidance.after) } : item) };
+          });
+        }
+        agent.followup(user(prompt));
+        await agent.whenIdle();
+        const request = requests.find(entry => entry.sessionId === agent.id);
+        assert.ok(request, `${variant} did not reach the model adapter for ${name}`);
+        assert.ok(request.messages.some(message => text(message).includes(prompt)));
+        variants.push(request);
+      }
+      const [control, candidate] = variants;
+      assert.equal(control.model, candidate.model);
+      assert.equal(control.reasoningEffort, candidate.reasoningEffort);
+      assert.deepEqual(candidate.tools, control.tools.map(tool => Object.hasOwn(descriptions, tool.name)
+        ? { ...tool, description: descriptions[tool.name] }
+        : tool));
+      for (const tool of Object.keys(descriptions)) {
+        assert.ok(control.tools.some(schema => schema.name === tool && schema.description !== descriptions[tool]), `missing baseline ${tool}`);
+      }
+      const visibleMessages = request => request.messages.map(({ role, content }) => ({ role, content }));
+      const controlMessages = visibleMessages(control);
+      const candidateMessages = visibleMessages(candidate);
+      const expectedMessages = guidance ? controlMessages.map(message => ({
+        ...message,
+        content: message.content.map(block => block.type === 'text'
+          ? { ...block, text: block.text.replace(guidance.before, guidance.after) } : block),
+      })) : controlMessages;
+      assert.deepEqual(candidateMessages, expectedMessages, `non-target request input drift in ${name}`);
+      // This experimental runner never needs to dispatch the model's proposed tools.
+      if (exportFile) {
+        pairs.push({ group, name, expected, control: { tools: control.tools, messages: controlMessages },
+          candidate: { tools: candidate.tools, messages: candidateMessages } });
+      }
+    }
+    check('A/B changes only selected tool or guidance text in actual native model requests', { group, prompts: prompts.length });
+  }
+  if (exportFile) await writeFile(exportFile, JSON.stringify(pairs, null, 2), { mode: 0o600 });
+}
 async function waitGate(options, gate) {
   options.signal?.throwIfAborted();
   const aborted = Promise.withResolvers();
@@ -151,6 +227,64 @@ async function waitGate(options, gate) {
   options.signal?.addEventListener('abort', abort, { once: true });
   try { await Promise.race([gate.promise, aborted.promise]); }
   finally { options.signal?.removeEventListener('abort', abort); }
+}
+
+async function checkPassiveSubagentDelivery(parent) {
+  const childId = 'bridge-passive-child';
+  const initialPrompt = 'Start the synthetic subagent task.';
+  const passiveText = 'Passive context parked for the child.';
+  const wakeText = 'Continue the synthetic subagent task.';
+  const content = text => [{ type: 'text', text }];
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  plan(childId, [async function* (options) {
+    started.resolve();
+    await waitGate(options, release);
+    yield { type: 'block-start', index: 0, blockType: 'text' };
+    yield { type: 'text-delta', index: 0, text: 'Synthetic initial completion.' };
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: 'Synthetic initial completion.' } };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  }, 'Synthetic follow-up completion.']);
+  const signal = AbortSignal.timeout(8000);
+  const activation = await ctx.subagents.startActivation({
+    childId, provider: 'spawn', parent, name: 'passive-child', label: 'Passive delivery probe',
+    prompt: content(initialPrompt), delivery: 'parent', signal,
+  });
+  try {
+    await started.promise;
+    const child = ctx.agents.get(childId);
+    assert.ok(child);
+    assert.equal(ctx.subagents.rootOf(child), ctx.subagents.rootOf(parent));
+    assert.equal(await ctx.subagents.resolveName(parent, 'passive-child', signal), childId);
+    const detach = child.ctx.on('agent/status', ({ status }) => {
+      if (status !== 'idle') return;
+      detach();
+      child.inject(createUserMessage({ content: content(passiveText),
+        source: { kind: 'agent-message', form: 'relay', senderSessionId: parent.id } }));
+    });
+    release.resolve();
+    await child.whenIdle();
+    assert.equal(ctx.agents.get(childId), child, 'a resident child with parked input must remain addressable');
+    assert.equal(turns(child).length, 1);
+    assert.equal(requests.filter(request => request.sessionId === childId).length, 1);
+    await ctx.subagents.sendMessage(parent, childId, content(wakeText), { signal });
+    await activation.result;
+    const followups = requests.filter(request => request.sessionId === childId);
+    assert.equal(followups.length, 2);
+    assert.ok(followups[1].messages.some(message => text(message).includes(passiveText)));
+    assert.ok(followups[1].messages.some(message => text(message).includes(wakeText)));
+    assert.equal(ctx.agents.get(childId), undefined, 'completed child must leave the live registry');
+    assert.equal(await ctx.subagents.resolveName(parent, 'passive-child', signal), childId);
+    await ctx.subagents.sendMessage(parent, childId, content('Resume a cold child.'), { signal });
+    await ctx.subagents.waitForTreeWork(parent);
+    const resumed = requests.filter(request => request.sessionId === childId);
+    assert.equal(resumed.length, 3);
+    assert.ok(resumed[2].messages.some(message => text(message).includes('Resume a cold child.')));
+    check('public Agent injection stays passive when a managed child is idle; native send wakes both resident and cold children');
+  } finally {
+    release.resolve();
+    await activation.dispose();
+  }
 }
 
 // Fail closed if any code attempts network I/O. Only the synthetic adapter runs.
@@ -234,6 +368,24 @@ try {
       turns: turns(retryTarget).length, messageId: relays(retryTarget)[0].data.id }));
     check('seed persists a real bridge relay and durable receipt for restart retry', { sessionId: retryTarget.id,
       messageId: receipt.messageId, pid: process.pid });
+    const launch = { ...launchInput, cwd: rootB };
+    const [firstLaunch, repeatedLaunch] = await Promise.all([
+      invoke(seedCaller, 'session_bridge_create', launch),
+      invoke(seedCaller, 'session_bridge_create', launch),
+    ]);
+    assert.equal(firstLaunch.sessionId, repeatedLaunch.sessionId);
+    assert.ok(firstLaunch.named);
+    assert.equal(firstLaunch.handoff.placement, 'wakeup');
+    assert.equal(repeatedLaunch.handoff.placement, 'previously-accepted');
+    assert.equal(firstLaunch.handoff.messageId, repeatedLaunch.handoff.messageId);
+    const launched = ctx.agents.get(firstLaunch.sessionId);
+    await launched.whenIdle();
+    assert.equal(turns(launched).length, 1);
+    assert.equal(relays(launched).length, 1);
+    await rejected(seedCaller, 'session_bridge_create', { ...launch, initialPrompt: 'changed first task' },
+      /requestId was already used/);
+    await writeFile(join(home, 'launched.json'), JSON.stringify(firstLaunch));
+    check('concurrent explicit creation and first handoff share one ordinary session and one turn');
   } else {
     // Restored BEFORE plugin mount: tests the existing-agent enumeration path.
     // Identity matches the first process, so sender+requestId idempotency is real.
@@ -243,6 +395,16 @@ try {
     assertScoped(caller, false);
     plugin = ctx.plugin(Plugin); await plugin;
     assertScoped(caller);
+    await checkCollaborationDescriptions(rootA);
+    await checkPassiveSubagentDelivery(caller);
+    const launchReceipt = JSON.parse(await readFile(join(home, 'launched.json'), 'utf8'));
+    const launchRetry = await invoke(caller, 'session_bridge_create', { ...launchInput, cwd: rootB });
+    assert.equal(launchRetry.sessionId, launchReceipt.sessionId);
+    assert.equal(launchRetry.handoff.messageId, launchReceipt.handoff.messageId);
+    assert.equal(launchRetry.handoff.placement, 'previously-accepted');
+    assert.equal(turns(ctx.agents.get(launchRetry.sessionId)).length, 1);
+    assert.equal(requests.some(request => request.sessionId === launchRetry.sessionId), false);
+    check('retry after host restart returns the same initial handoff without a second turn');
     const placement = JSON.parse(await readFile(join(home, 'persisted-placement-evidence.json'), 'utf8'));
     assert.equal(ctx.agents.get(placement.sessionId), undefined, 'placement lookup must not require waking the session');
     assert.ok(ctx.workspaceRegistry.get(placement.workspaceId));
@@ -429,7 +591,7 @@ try {
     const createDescription = toolDescriptions.get('session_bridge_create');
     assert.match(createDescription, /human user explicitly asks to open a new chat/);
     assert.match(createDescription, /Keep work in the current session by default/);
-    assert.match(createDescription, /only when the user also authorized starting work/);
+    assert.match(createDescription, /When the human user also authorized starting work, provide initialPrompt and requestId/);
     const sendDescription = toolDescriptions.get('session_send');
     assert.match(sendDescription, /an idle target wakes and starts a turn/);
     assert.match(sendDescription, /target needs to take action or learn a change that affects its work now/);

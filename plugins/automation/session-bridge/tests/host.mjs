@@ -96,7 +96,8 @@ try {
   const installedPkg = JSON.parse(await readFile(join(installed, 'package.json'), 'utf8'));
   assert.equal(installedPkg.version, pkg.version);
   const runtimeEnv = { DSH_BRIDGE_TEST_CLI: cli, DSH_BRIDGE_TEST_INSTALLED_LIB: join(installed, 'lib'),
-    DSH_BRIDGE_TEST_HOME: join(home, 'runtime'), DSH_BRIDGE_TEST_EXPECTED_VERSION: evidence.runtimeVersion };
+    DSH_BRIDGE_TEST_HOME: join(home, 'runtime'), DSH_BRIDGE_TEST_EXPECTED_VERSION: evidence.runtimeVersion,
+    ...outputDirectory && { DSH_COLLABORATION_REQUESTS: join(outputDirectory, 'collaboration-requests.json') } };
   const script = join(directory, 'tests/runtime-host.mjs');
   // Two OS processes, one real JSONL store: this is not an in-memory detach/resume simulation.
   console.log((await run([script, 'seed'], 'seed', runtimeEnv)).trim());

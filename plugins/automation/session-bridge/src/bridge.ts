@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
@@ -10,9 +10,14 @@ import type {} from '@deepseek-ai/dsh-session-query';
 import type {} from '@deepseek-ai/dsh-workspace';
 import type { Deliveries } from './projection.js';
 import type { Session } from '@deepseek-ai/dsh-session';
+import type { Creation, SessionLaunches } from './launches.js';
 
 export const MAX_TEXT = 16000;
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+type CreationArgs = { cwd?: string; workspaceId?: string; title: string };
+function validateRequestId(requestId?: string): asserts requestId is string {
+  if (!requestId?.trim() || requestId.length > 128 || /[\u0000-\u001f]/u.test(requestId)) throw new Error('requestId must contain 1–128 non-control characters.');
+}
 const idOf = (text: string): SessionId => {
   if (!text.trim() || text.length > 256 || /[\u0000-\u001f]/u.test(text)) throw new Error('Invalid session ID.');
   return text as SessionId;
@@ -49,7 +54,9 @@ export function eventView(event: SessionWireEvent, includeTools: boolean, maxCha
 }
 
 export class SessionBridge {
-  constructor(private readonly ctx: Context, private readonly lifetime: AbortSignal, private readonly deliveriesOf: (session: Session) => Deliveries, private readonly storePlacement?: (sessionId: string, workspaceId: string) => Promise<void>) {}
+  private readonly launchesInFlight = new Map<string, Promise<void>>();
+
+  constructor(private readonly ctx: Context, private readonly lifetime: AbortSignal, private readonly deliveriesOf: (session: Session) => Deliveries, private readonly storePlacement?: (sessionId: string, workspaceId: string) => Promise<void>, private readonly launches?: SessionLaunches) {}
   signal(signal: AbortSignal) { return AbortSignal.any([signal, this.lifetime]); }
   caller(agent: Agent | undefined): Agent {
     if (!agent || this.ctx.agents.get(agent.id) !== agent || agent.session.header.origin === 'subagent') throw new Error('An active ordinary calling session is required. Use native agent tools inside a subagent tree.');
@@ -63,7 +70,7 @@ export class SessionBridge {
       return observation.header;
     } finally { observation[Symbol.dispose](); }
   }
-  async create(caller: Agent, args: { cwd?: string; workspaceId?: string; title: string }, signal: AbortSignal): Promise<{ sessionId: string; named: boolean; title: string | null; workspaceAttached: boolean | null; sidebarPlacementStored?: boolean | null; notice: string | null }> {
+  async create(caller: Agent, args: CreationArgs, signal: AbortSignal, reservedId?: SessionId): Promise<Creation> {
     this.caller(caller); signal.throwIfAborted();
     const title = args.title.trim();
     if (!title || title.length > 120 || /[\u0000-\u001f\u007f]/u.test(args.title)) throw new Error('Title must contain 1–120 non-control characters.');
@@ -91,12 +98,20 @@ export class SessionBridge {
     this.caller(caller); signal.throwIfAborted();
     let created;
     try {
-      created = await this.ctx.sessionController.create(cwd !== undefined ? { cwd: canonical } : { workspaceId: workspace });
+      const existing = reservedId === undefined ? undefined : await this.reservedSession(reservedId, canonical, signal);
+      this.caller(caller); signal.throwIfAborted();
+      created = existing ?? await this.ctx.sessionController.create({
+        ...(cwd !== undefined ? { cwd: canonical } : { workspaceId: workspace }),
+        ...(reservedId === undefined ? {} : { sessionId: reservedId }),
+      });
     } catch (error) {
       const failure = object(error);
       const sessionId = object(failure.details).sessionId;
       if (failure.code !== 'session/workspace-attach-failed' || typeof sessionId !== 'string') throw error;
       return { sessionId, title: null, named: false, workspaceAttached: false, sidebarPlacementStored: null, notice: 'Session created but not attached. Do not retry creation or send a handoff until the location is verified.' };
+    }
+    if (reservedId !== undefined && created.sessionId !== reservedId) {
+      throw new Error('Host returned a different session than the reserved ID. Verify both sessions before retrying.');
     }
     if (sidebarOnly) {
       try {
@@ -106,7 +121,8 @@ export class SessionBridge {
       } catch {
         return { sessionId: created.sessionId, title: null, named: false, workspaceAttached: false, sidebarPlacementStored: false, notice: 'Session created but sidebar placement storage is unconfirmed. Verify the location before handoff; do not create another session.' };
       }
-    } else if (project && cwd !== undefined) {
+    } else if (project && (cwd !== undefined || reservedId !== undefined)
+      && (reservedId === undefined || !project.sessionIds.includes(created.sessionId))) {
       try {
         signal.throwIfAborted();
         if (!sameProject()) throw new Error('Workspace changed during creation.');
@@ -124,6 +140,56 @@ export class SessionBridge {
     } catch {
       return { sessionId: created.sessionId, title: null, named: false, ...placementStatus, notice: 'Session created; title not confirmed. Use this session ID; do not create another session to retry naming.' };
     }
+  }
+  private async reservedSession(sessionId: SessionId, canonical: string, signal: AbortSignal) {
+    let header;
+    try { header = await this.header(sessionId, signal); }
+    catch (error) {
+      if (object(error).code === 'SESSION_QUERY_SESSION_NOT_FOUND') return undefined;
+      throw error;
+    }
+    if (this.archived(sessionId)) throw new Error('The reserved session was archived. Restore it before retrying.');
+    if (!header.cwd || await realpath(header.cwd) !== canonical) throw new Error('The reserved session is in a different directory.');
+    return { sessionId };
+  }
+  async launch(caller: Agent, args: CreationArgs & { initialPrompt: string; requestId?: string }, signal: AbortSignal) {
+    const launches = this.launches;
+    if (!launches) throw new Error('Session launch storage is unavailable.');
+    this.caller(caller); signal.throwIfAborted();
+    validateRequestId(args.requestId);
+    if (!args.initialPrompt.trim() || args.initialPrompt.length > MAX_TEXT) throw new Error(`Initial prompt must contain 1–${MAX_TEXT} characters.`);
+    const key = digest(JSON.stringify([caller.id, args.requestId]));
+    const fingerprint = digest(JSON.stringify([args.title.trim(), args.cwd, args.workspaceId, args.initialPrompt]));
+    const previous = this.launchesInFlight.get(key);
+    const operation = (async () => {
+      if (previous) await previous;
+      this.caller(caller); signal.throwIfAborted();
+      let reservation = launches.get(key);
+      if (reservation && reservation.fingerprint !== fingerprint) throw new Error('requestId was already used for a different initial handoff.');
+      if (!reservation) {
+        reservation = { sessionId: `session-${randomUUID()}`, fingerprint };
+        await launches.put(key, reservation);
+      }
+      let created = reservation.created;
+      if (!created) {
+        created = await this.create(caller, args, signal, idOf(reservation.sessionId));
+        if (!created.named || (args.workspaceId !== undefined && !created.workspaceAttached && !created.sidebarPlacementStored)) {
+          return { ...created, handoff: null };
+        }
+        await launches.put(key, { ...reservation, created });
+      }
+      try {
+        const handoff = await this.send(caller, { sessionId: created.sessionId, message: args.initialPrompt, requestId: `launch-${key}` }, signal);
+        return { ...created, handoff };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { ...created, handoff: null, notice: 'Session created. The initial handoff is unconfirmed. Retry with the same requestId.' };
+      }
+    })();
+    const settled = operation.then(() => {}, () => {});
+    this.launchesInFlight.set(key, settled);
+    try { return await operation; }
+    finally { if (this.launchesInFlight.get(key) === settled) this.launchesInFlight.delete(key); }
   }
   listWorkspaces(caller: Agent, args: { query?: string; offset?: number; limit?: number }, signal: AbortSignal) {
     this.caller(caller); signal.throwIfAborted();
@@ -182,7 +248,7 @@ export class SessionBridge {
     this.caller(caller); const id = idOf(args.sessionId);
     if (id === caller.id) throw new Error('Cannot send to the calling session.');
     if (!args.message.trim() || args.message.length > MAX_TEXT) throw new Error(`Message must contain 1–${MAX_TEXT} characters.`);
-    if (!args.requestId?.trim() || args.requestId.length > 128 || /[\u0000-\u001f]/u.test(args.requestId)) throw new Error('requestId must contain 1–128 non-control characters.');
+    validateRequestId(args.requestId);
     if (this.archived(id)) throw new Error('Target is archived. Ask the user to restore it before sending.');
     await this.header(id, signal); signal.throwIfAborted();
     const resolved = await this.ctx.sessionController.resolveAgent(id);

@@ -12,7 +12,7 @@
 
 > 这轮由你统筹，协调这几个会话，检查进度和接口，完成后汇总。
 
-用户明确要求另开聊天时，使用 `session_bridge_create`。空白会话创建后保持空闲；用户同时授权在新会话启动任务时，再用 `session_send` 完成一次首条交接。该名称自 0.2.1 起替代插件旧名 `session_create`。
+用户明确要求另开聊天时，使用 `session_bridge_create`。省略 `initialPrompt` 会创建空白会话。用户同时授权在新会话启动任务时，传入 `initialPrompt` 和 `requestId` 以完成首条交接。该名称自 0.2.1 起替代插件旧名 `session_create`。
 
 工具：
 
@@ -23,6 +23,8 @@
 | `session_read` | 按固定 throughSeq 与 backward cursor 分页读取，默认 12、最多 30 条宿主消息预算；输出另限 60 条语义记录/24,000 字符，单条最多 4,000 字符。 |
 | `session_send` | 向指定普通会话发送不超过 16,000 字符的消息；requestId 必填，同一次逻辑发送重试时复用。 |
 | `session_watch` | 查询 1–8 个目标的执行状态、待用户输入类型及队列数量；带上次 cursor 时最多等待 30 秒，持久事件或 Agent 状态变化时可提前返回。 |
+
+带首条任务的创建会先持久化预留会话 ID，再完成命名和位置核对，最后投递首条任务。重试时复用同一 `requestId` 和输入；返回的 `handoff` 表示目标收件箱已接受首条任务，`handoff: null` 表示交接仍待确认。
 
 `session_send` 会唤醒空闲目标，返回的结果只表示收件箱接受了消息。需要看当前状态用 `session_watch`，需要看历史用 `session_read`。把常规确认、重复进度和已结束任务的收尾记入当前会话或共享清单。
 

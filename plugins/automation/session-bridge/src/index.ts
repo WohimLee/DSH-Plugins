@@ -3,6 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { SessionBridge } from './bridge.js';
 import { deliveryProjection } from './projection.js';
+import { openSessionLaunches } from './launches.js';
 import { openWorkspacePlacements } from './workspaces.js';
 
 export const name = 'dsh-session-bridge';
@@ -14,10 +15,22 @@ export function registerTools(ctx: Context, bridge: SessionBridge): () => void {
   const register = (tool: Parameters<Context['tools']['register']>[0]) => { disposers.push(ctx.tools.register(tool)); };
   register(defineTool({
     name: 'session_bridge_create',
-    description: 'Create a separate ordinary DSH session only when the human user explicitly asks to open a new chat. Keep work in the current session by default. Task decomposition, coordination and a separate worktree do not authorize a new chat. For a project task with a separate worktree, provide workspaceId for the sidebar Project and cwd for execution. Provide workspaceId alone to use its root, or cwd alone for an intentionally ungrouped session. A differing cwd stores a compatible Workbench placement without native Project attachment. If sidebarPlacementStored is false, verify placement before handoff. Creation neither posts a message nor starts a turn. Use session_send once for the initial handoff only when the user also authorized starting work in the new session. Each admitted call creates a new session. If stopped or the result is lost, verify the intended title and directory with session_list before considering another creation.',
-    parameters: { title: { type: 'string', required: true, description: 'New chat title, 1–120 characters.' }, cwd: { type: 'string', description: 'Existing absolute directory on the DSH Host; Overrides the execution directory when workspaceId is supplied.' }, workspaceId: { type: 'string', description: 'Existing DSH workspace ID for sidebar grouping; may be supplied with cwd.' } },
+    description: 'Create a separate ordinary DSH session only when the human user explicitly asks to open a new chat. Keep work in the current session by default. Task decomposition, coordination and a separate worktree do not authorize a new chat. For a project task with a separate worktree, provide workspaceId for the sidebar Project and cwd for execution. Provide workspaceId alone to use its root, or cwd alone for an intentionally ungrouped session. A differing cwd stores a compatible Workbench placement without native Project attachment. Omit initialPrompt to create a blank chat. When the human user also authorized starting work, provide initialPrompt and requestId to create and dispatch the first task once. With initialPrompt, reuse the same requestId and input on retry. A null handoff means delivery is unconfirmed; verify location if needed and retry with that same requestId. For a blank creation whose result was lost, verify the intended title and directory with session_list before retrying.',
+    parameters: {
+      title: { type: 'string', required: true, description: 'New chat title, 1–120 characters.' },
+      cwd: { type: 'string', description: 'Existing absolute directory on the DSH Host; overrides the execution directory when workspaceId is supplied.' },
+      workspaceId: { type: 'string', description: 'Existing DSH workspace ID for sidebar grouping; may be supplied with cwd.' },
+      initialPrompt: { type: 'string', description: 'First task, 1–16000 characters; provide only when the user authorized starting work in the new session.' },
+      requestId: { type: 'string', description: 'Required with initialPrompt. Unique for this launch; reuse the same ID and inputs on retry.' },
+    },
     output,
-    async execute(args, exec) { return bridge.create(bridge.caller(exec.agent), args, bridge.signal(exec.signal)); },
+    async execute(args, exec) {
+      const caller = bridge.caller(exec.agent);
+      const signal = bridge.signal(exec.signal);
+      if (args.initialPrompt !== undefined) return bridge.launch(caller, { ...args, initialPrompt: args.initialPrompt }, signal);
+      if (args.requestId !== undefined) throw new Error('requestId requires initialPrompt.');
+      return bridge.create(caller, args, signal);
+    },
   }));
   register(defineTool({
     name: 'session_bridge_list_workspaces',
@@ -60,8 +73,9 @@ export function registerTools(ctx: Context, bridge: SessionBridge): () => void {
 export async function apply(ctx: Context): Promise<void> {
   const deliveries = await ctx.sessionProjections.register(deliveryProjection);
   const storePlacement = await openWorkspacePlacements(ctx);
+  const launches = await openSessionLaunches(ctx);
   const lifetime = new AbortController();
-  const bridge = new SessionBridge(ctx, lifetime.signal, session => deliveries.stateOf(session), storePlacement);
+  const bridge = new SessionBridge(ctx, lifetime.signal, session => deliveries.stateOf(session), storePlacement, launches);
   const registrations = new Map<Agent, () => void>();
   const install = (agent: Agent) => {
     if (registrations.has(agent) || agent.session.header.origin === 'subagent') return;

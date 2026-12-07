@@ -39,6 +39,7 @@ function environment() {
   const calls = [];
   const services = new Map();
   const placements = new Map();
+  const launches = new Map();
   const deliveriesOf = session => {
     const deliveries = Object.create(null);
     for (const event of sessionEvents.get(session) ?? []) {
@@ -57,8 +58,9 @@ function environment() {
     storageDomain: { async open() {
       return {
         table(name) {
-          assert.equal(name, 'sessions');
-          return { get: id => placements.get(id), async put(id, row) { placements.set(id, row); } };
+          assert.ok(name === 'sessions' || name === 'launches');
+          const records = name === 'sessions' ? placements : launches;
+          return { get: id => records.get(id), async put(id, row) { records.set(id, row); } };
         },
         async close() {},
       };
