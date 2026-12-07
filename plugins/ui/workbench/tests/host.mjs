@@ -4080,7 +4080,8 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await exercisePendingInteraction(recentsRow, mixedTitle, 'question', { unread: recentUnreadColors, surface: 'recents' });
   await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
   await recentUnread.waitFor({ state: 'detached' });
-  await assertGoalLayout(recentsRow, 'blocked');
+  await recentClock.waitFor();
+  await assertGoalLayout(recentsRow, 'blocked', recentClock);
   await exercisePendingInteraction(recentsRow, mixedTitle, 'plan-review', { goalPhase: 'blocked', surface: 'recents' });
   await alpha.getByRole('button', { name: 'Workbench alpha', exact: true }).click();
   await recentGoalStage('complete-goal');
