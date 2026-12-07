@@ -10,6 +10,8 @@ const darwin = `${darwinRoot} ${managedFrame}`;
 const blockedFrame = `${frame}:is([data-sidebar-drawer]:not([data-sidebar-collapsed]), [data-rightbar-fullscreen])`;
 const dragRoot = `${darwinRoot}:not([data-fullscreen], :has(dialog:modal)) #root:not(:has(${blockedFrame})):is(:not(:has(${frame} ${globalPanel})), :has(${frame} ${management}))`;
 const sidebar = 'div:has(> [data-slot="sidebar"])';
+const rightPanel = '> [data-rightbar-col] [data-sidebar-right-panel="push"][data-sidebar-right-open]';
+const rightHandle = `${managed}:has(${rightPanel}) > [data-side="rightbar"]`;
 const title = ':is([data-plugin-header-part="title"], [data-testid="task-manager-page"] h1, :is(.dsh-model-management, .wb-servers) h1)';
 const nav = ':is(.wb-plugins-navigation, [data-workbench-scheduled-navigation], :is(.dsh-model-management-nav, .wb-servers-nav))';
 const sidebarTitle = ':is(.wb-plugins-navigation-title, :is(.dsh-model-management-nav, .wb-servers-nav) > h2, .wb-scheduled-title)';
@@ -117,6 +119,24 @@ ${dragRoot}::before {
 ${darwin} ${management} :is(button, a[href], input, select, textarea, summary, [contenteditable="true"], [role="button"], [role="link"], [role="tab"]),
 ${darwin} > :is([data-side="sidebar"], [data-side="rightbar"]) {
   -webkit-app-region: no-drag;
+}
+/* The host's inline left uses the measured frame width as unscaled pixels.
+   Anchor its existing pointer target to the visible panel when Workbench zooms. */
+@supports (left: anchor(--wb-right-panel left)) {
+  ${managed} ${rightPanel} { anchor-name: --wb-right-panel; }
+  ${rightHandle} {
+    left: anchor(--wb-right-panel left) !important;
+    transition: none;
+  }
+  ${rightHandle}:is(:hover, [data-dragging])::after {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: calc(50% - 1px);
+    inline-size: 2px;
+    background: var(--dsw-alias-accent-primary, #4c95f6);
+    pointer-events: none;
+  }
 }
 /* Keep the host's width measurement and preference mounted; remove only the drag targets. */
 html[data-dsh-workbench] [data-slot="main.conversation"] > [data-phase] > [data-conversation-content] > [data-width-handle],

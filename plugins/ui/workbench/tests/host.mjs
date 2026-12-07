@@ -3306,14 +3306,54 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await guide.waitFor();
   await right.getByRole('tab', { name: /workbench-fixture\.md/ }).click();
   await previewHeading.waitFor();
+  const rightResizeHandle = page.locator('[data-side="rightbar"]');
+  await page.evaluate(() => document.documentElement.style.setProperty('--dsh-workbench-zoom', '1.1'));
+  const resizeY = 300;
+  const dividerOnSeam = () => page.waitForFunction(y => {
+    const panel = document.querySelector('[data-sidebar-right-panel="push"][data-sidebar-right-open]');
+    const handle = document.querySelector('[data-side="rightbar"]');
+    if (!panel || !handle) return false;
+    const edge = panel.getBoundingClientRect().left;
+    const box = handle.getBoundingClientRect();
+    return Math.abs(edge - (box.left + box.width / 2)) < 1 && document.elementFromPoint(edge, y) === handle;
+  }, resizeY, { timeout: 3000 });
+  try {
+    for (const delta of [64, -64]) {
+      await dividerOnSeam();
+      const before = await right.boundingBox();
+      await page.mouse.move(before.x, resizeY);
+      const indicator = await rightResizeHandle.evaluate(handle => {
+        const style = getComputedStyle(handle, '::after');
+        return { width: Number.parseFloat(style.width), color: style.backgroundColor };
+      });
+      assert.ok(Math.abs(indicator.width - 2) < 0.1, 'hover reveals the divider at the rounded zoom width');
+      assert.notEqual(indicator.color, 'rgba(0, 0, 0, 0)', 'the divider highlight is visible with the host theme');
+      await page.mouse.down();
+      try {
+        await page.mouse.move(before.x + delta, resizeY, { steps: 8 });
+        await page.waitForFunction(({ start, direction }) => {
+          const panel = document.querySelector('[data-sidebar-right-panel="push"][data-sidebar-right-open]');
+          return (panel.getBoundingClientRect().left - start) * direction > 40;
+        }, { start: before.x, direction: Math.sign(delta) });
+      } finally {
+        await page.mouse.up();
+      }
+      await previewHeading.waitFor();
+    }
+  } finally {
+    await page.evaluate(() => document.documentElement.style.removeProperty('--dsh-workbench-zoom'));
+  }
   await right.locator('[data-sidebar-right-mode="fullscreen"]:visible').click();
   await page.locator('[data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]').waitFor();
+  await rightResizeHandle.waitFor({ state: 'hidden' });
   await right.locator('[data-sidebar-right-mode="push"]:visible').click();
+  await dividerOnSeam();
   await right.locator('[data-sidebar-right-toggle]:visible').click();
+  await rightResizeHandle.waitFor({ state: 'hidden' });
   await right.waitFor({ state: 'detached' });
   await dockedSummary.waitFor();
   console.log('PASS Summary defaults to the dock at 1020 CSS px without taking composer focus; overlay dismissals, breakpoint crossings, and child updates do not change the wide preference.');
-  console.log('PASS right-side native tab opens a real workspace file from the guide, expands, restores and collapses; session summary uses real data.');
+  console.log('PASS native workspace preview opens from the guide; its divider highlights at 110% zoom, resizes in both directions, and disappears in fullscreen or closed mode.');
   const conversation = page.locator('[data-conversation-content]');
   const editor = page.locator('[data-composer-seat] [contenteditable="true"]');
   const openDraft = async (trigger, previousId) => {
