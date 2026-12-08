@@ -282,17 +282,57 @@ export async function apply(ctx, config) {
     }, { surfaceOp: 'append' }];
     const callId = randomUUID();
     const name = 'ask_user_question';
+    // request/header is the official projection's timed-schema discriminator:
+    // ask_user_question.parameters.properties must declare timeout. This is
+    // a synthetic model request, not a forged projection or running model.
+    const questionToolSchema = { name, description: 'Synthetic timed question fixture', parameters: {
+      type: 'object', properties: {
+        questions: { type: 'array', items: { type: 'object', properties: {
+          id: { type: 'string' }, question: { type: 'string' }, multi_select: { type: 'boolean' },
+          options: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' } }, required: ['label'] } },
+        }, required: ['id', 'question'] } }, timeout: { type: 'integer' },
+      }, required: ['questions'],
+    } };
+    const requestHeader = ['request/header', {
+      header: { config: { provider: 'fixture', model: 'Fixture model' }, tools: [questionToolSchema] }, reason: 'initial',
+    }];
+    const questionCall = args => [
+      ['assistant/message', { turn, step: 1, usage: { inputTokens: 4, outputTokens: 2 }, stream: [], message: {
+        id: randomUUID(), role: 'assistant', content: [{ type: 'tool-call', id: callId, name, arguments: args }],
+        source: { kind: 'model', provider: 'fixture', model: 'Fixture model' },
+      } }, { surfaceOp: 'append' }],
+      ['tool/call', { turn, step: 1, callId, name, arguments: args }],
+    ];
+    const questionResult = answer => ['tool/result', { turn, step: 1, message: {
+      id: randomUUID(), role: 'tool', toolCallId: callId, content: [{ type: 'text', text: JSON.stringify(answer) }],
+      source: { kind: 'tool', callId }, isError: false,
+    } }, { surfaceOp: 'append' }];
     if (kind === 'late') {
       // Mirror UserQuestionService.answer's persisted steered user message.
-      const questions = [{ id: 'account', header: 'Account', question: 'Which account should be used for this recorded action?',
-        options: [{ label: 'Personal account' }, { label: 'Work account' }] }];
-      const answers = [{ id: 'account', selected: ['Work account'] }];
+      const questions = [
+        { id: 'account', header: 'Account', question: 'Which account should be used for this recorded action?',
+          options: [{ label: 'Personal account' }, { label: 'Work account' }] },
+        { id: 'reference', question: 'Which reference should the running task keep after this reply?' },
+        { id: 'notes', question: 'Any additional notes?' },
+      ];
+      const answers = [
+        { id: 'account', selected: ['Work account'] },
+        { id: 'reference', selected: [], custom: '自定义参考 ' + 'receipt-path-'.repeat(18) + 'end' },
+        { id: 'notes', selected: [] },
+      ];
       session.append([
         ['turn/start', { turn }],
         userMessage('Before the recorded question reply'),
+        ['step/start', { turn, step: 1 }],
+        requestHeader,
+        ...questionCall(JSON.stringify({ timeout: 1, questions })),
+        questionResult({ pending: true, callId }),
+        ['step/end', { turn, step: 1 }],
+        ['step/start', { turn, step: 2 }],
         userMessage(JSON.stringify({ kind: 'answer_to_pending_question', tool: name, callId, questions, answers }),
           { kind: 'user-question-reply', callId, outcome: 'answered' }),
         userMessage('After the recorded question reply'),
+        ['step/end', { turn, step: 2 }],
         ['turn/end', { turn, reason: { kind: 'aborted', reason: { kind: 'user' } } }],
       ]);
     } else if (kind === 'foreground') {
@@ -302,36 +342,18 @@ export async function apply(ctx, config) {
         { id: 'reference', question: 'Which exact reference should be preserved?' },
       ];
       const args = JSON.stringify({ timeout: 120, questions: questions.map(({ multiSelect, ...question }) => ({ ...question, multi_select: multiSelect })) });
-      // request/header is the official projection's timed-schema discriminator:
-      // ask_user_question.parameters.properties must declare timeout. This is
-      // a synthetic model request, not a forged projection or running model.
-      const questionToolSchema = { name, description: 'Synthetic timed question fixture', parameters: {
-        type: 'object', properties: {
-          questions: { type: 'array', items: { type: 'object', properties: {
-            id: { type: 'string' }, question: { type: 'string' }, multi_select: { type: 'boolean' },
-            options: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' } }, required: ['label'] } },
-          }, required: ['id', 'question'] } }, timeout: { type: 'integer' },
-        }, required: ['questions'],
-      } };
       session.append([
         ['turn/start', { turn }],
         userMessage('Start the foreground question fixture'),
         ['step/start', { turn, step: 1 }],
-        ['request/header', { header: { config: { provider: 'fixture', model: 'Fixture model' }, tools: [questionToolSchema] }, reason: 'initial' }],
-        ['assistant/message', { turn, step: 1, usage: { inputTokens: 4, outputTokens: 2 }, stream: [], message: {
-          id: randomUUID(), role: 'assistant', content: [{ type: 'tool-call', id: callId, name, arguments: args }],
-          source: { kind: 'model', provider: 'fixture', model: 'Fixture model' },
-        } }, { surfaceOp: 'append' }],
-        ['tool/call', { turn, step: 1, callId, name, arguments: args }],
+        requestHeader,
+        ...questionCall(args),
       ]);
       // Use the real foreground card and the real returned answer, then log
       // the same tool result the native executor would log. No model runs.
       const answer = await ctx.userQuestions.askTimed({ agent, questions }, callId, 120000);
       session.append([
-        ['tool/result', { turn, step: 1, message: {
-          id: randomUUID(), role: 'tool', toolCallId: callId, content: [{ type: 'text', text: JSON.stringify(answer) }],
-          source: { kind: 'tool', callId }, isError: false,
-        } }, { surfaceOp: 'append' }],
+        questionResult(answer),
         ['step/end', { turn, step: 1 }],
         ['step/start', { turn, step: 2 }],
         ['assistant/message', { turn, step: 2, usage: { inputTokens: 4, outputTokens: 2 }, stream: [], message: {

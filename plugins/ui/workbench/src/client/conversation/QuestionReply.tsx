@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import { Glyph } from '../workspace/Glyph.js';
 
@@ -19,7 +20,7 @@ declare module '@deepseek-ai/dsh-client-ui-chat/client' {
 
 type Props = PropsRuntime<'conversation.chat.node', 'question-reply'> & PropsLocale<'workbench'>;
 
-export function QuestionReply({ node: { data }, t }: Props) {
+export function QuestionReply({ node: { data, groupTree }, t }: Props) {
   const [copyStatus, setCopyStatus] = useState<'copied' | 'failed'>();
   const copyTimeout = useRef<ReturnType<typeof setTimeout>>();
   const copyRequest = useRef(0);
@@ -72,6 +73,25 @@ export function QuestionReply({ node: { data }, t }: Props) {
     setCopyStatus(status);
     if (status === 'copied') copyTimeout.current = setTimeout(() => setCopyStatus(undefined), 1500);
   };
+  const body = count > 0 ? <dl className="wb-question-reply-body">{entries.map(entry => <div key={entry.id}>
+    <dt data-wb-question-prompt>{entry.question}</dt>
+    <dd data-wb-question-answer>{entry.value}</dd>
+  </div>)}</dl> : <p className="wb-question-reply-body" data-wb-question-answer>{data.text || t('questionReplySkipped')}</p>;
+  const actions = <div className="wb-question-reply-actions">
+    {time && <time dateTime={time.toISOString()}>{time.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })}</time>}
+    <button type="button" aria-label={t('questionReplyCopy')} title={t('questionReplyCopy')} onClick={() => void copy()}><Glyph icon="copy" /></button>
+    <span role="status">{copyStatus === 'copied' ? t('questionReplyCopied') : copyStatus === 'failed' ? t('questionReplyCopyFailed') : ''}</span>
+    <textarea className="wb-question-reply-copy-field" ref={copyInput} readOnly tabIndex={-1} aria-hidden="true" />
+  </div>;
+
+  // The host projects answers to a pending call as conversation inputs.
+  if (count > 0 && (groupTree === 'input' || groupTree === 'exchange')) {
+    return <div data-wb-late-question-reply={data.callId} role="group" aria-label={t('questionReplyRecorded')}>
+      <UserMessageBubble data-message-bubble="">{body}</UserMessageBubble>
+      {actions}
+    </div>;
+  }
+
   return <details data-wb-question-reply={data.callId}>
     <summary>
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" aria-hidden="true">
@@ -82,15 +102,7 @@ export function QuestionReply({ node: { data }, t }: Props) {
         <path d="m6 4 4 4-4 4"/>
       </svg>
     </summary>
-    {count > 0 ? <dl className="wb-question-reply-body">{entries.map(entry => <div key={entry.id}>
-      <dt data-wb-question-prompt>{entry.question}</dt>
-      <dd data-wb-question-answer>{entry.value}</dd>
-    </div>)}</dl> : <p className="wb-question-reply-body" data-wb-question-answer>{data.text || t('questionReplySkipped')}</p>}
-    <div className="wb-question-reply-actions">
-      {time && <time dateTime={time.toISOString()}>{time.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })}</time>}
-      <button type="button" aria-label={t('questionReplyCopy')} title={t('questionReplyCopy')} onClick={() => void copy()}><Glyph icon="copy" /></button>
-      <span role="status">{copyStatus === 'copied' ? t('questionReplyCopied') : copyStatus === 'failed' ? t('questionReplyCopyFailed') : ''}</span>
-      <textarea className="wb-question-reply-copy-field" ref={copyInput} readOnly tabIndex={-1} aria-hidden="true" />
-    </div>
+    {body}
+    {actions}
   </details>;
 }

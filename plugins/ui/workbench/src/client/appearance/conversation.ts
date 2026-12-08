@@ -59,7 +59,25 @@ html[data-dsh-workbench] [data-conversation-content] [data-chat-flow-kind="turn-
   line-height: 16px;
 }
 
-/* Only the Workbench view of a settled question batch uses this treatment. */
+/* An answer admitted as a conversation input uses the normal user surface. */
+[data-wb-late-question-reply] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-inline-size: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+[data-wb-late-question-reply] > [data-message-bubble] {
+  min-inline-size: 0;
+  max-inline-size: min(calc(var(--dsh-chat-content-width, 748px) * .702), 88%);
+}
+[data-wb-late-question-reply] .wb-question-reply-body { margin: 0; }
+[data-wb-late-question-reply] [data-wb-question-prompt] {
+  color: color-mix(in srgb, currentColor 80%, transparent);
+}
+[data-wb-late-question-reply] [data-wb-question-answer] { color: inherit; }
+[data-wb-late-question-reply] .wb-question-reply-actions { justify-content: flex-end; }
+
 [data-wb-question-reply] {
   min-inline-size: 0;
   text-align: start;
@@ -84,7 +102,7 @@ html[data-dsh-workbench] [data-conversation-content] [data-chat-flow-kind="turn-
 [data-wb-question-reply] > summary > svg { flex: none; }
 [data-wb-question-reply][open] .wb-question-reply-chevron { transform: rotate(90deg); }
 [data-wb-question-reply] > summary:hover { color: var(--dsw-alias-label-primary); }
-[data-wb-question-reply] :is(summary, button):focus-visible {
+:is([data-wb-question-reply], [data-wb-late-question-reply]) :is(summary, button):focus-visible {
   outline: 2px solid var(--dsw-alias-label-primary);
   outline-offset: 2px;
 }
