@@ -3,16 +3,18 @@ import assert from 'node:assert/strict';
 const customReference = '自定义参考 ' + 'receipt-path-'.repeat(18) + 'end';
 const singleQuestion = 'Which account should be used for this recorded action?';
 const replyHook = '[data-wb-question-reply]';
-const lateHook = '[data-wb-late-question-reply]';
 const nativeHook = '[data-question-reply]';
 const replySeat = '[data-chat-flow-kind="question-reply"]';
+const bubbleHook = '[data-message-bubble]';
+const questionToolHook = '[data-tool="ask_user_question"]';
+const foregroundQuestion = 'Which fixture regions should be included?';
 const promptHook = '[data-wb-question-prompt]';
 const answerHook = '[data-wb-question-answer]';
 
 export async function assertNativeQuestionReply(page) {
   const native = page.locator(nativeHook).filter({ hasText: singleQuestion });
   await native.waitFor();
-  assert.equal(await page.locator(`${replyHook}, ${lateHook}`).count(), 0);
+  assert.equal(await page.locator(`${replySeat} ${bubbleHook}, ${replyHook}`).count(), 0);
   assert.equal(await native.getByText('Work account', { exact: true }).count(), 1);
   assert.ok(await native.locator('dl').evaluate(node => {
     const row = node.closest('[data-question-reply]').getBoundingClientRect();
@@ -26,15 +28,15 @@ export async function assertNativeQuestionReply(page) {
 
 export async function checkQuestionReplies({ page, recordMessage, setTheme, saveScreenshot }) {
   const content = page.locator('[data-conversation-content]');
-  const replies = content.locator(replyHook);
-  const late = content.locator(lateHook).filter({ hasText: singleQuestion });
+  const replies = content.locator(replySeat).filter({ has: page.locator(bubbleHook) });
+  const late = replies.filter({ hasText: singleQuestion });
   const native = content.locator(nativeHook).filter({ hasText: singleQuestion });
   const pending = page.locator('[data-question-key]');
   const tabs = page.locator('[data-conversation-tabs]');
   const trajectory = tabs.getByRole('tab', { name: 'Trajectory', exact: true });
   const chat = tabs.getByRole('tab', { name: 'Chat', exact: true });
   await recordMessage('question-reply-fixture', 'late');
-  const previousReply = replies.filter({ hasText: singleQuestion });
+  const previousReply = content.locator(`details${replyHook}`).filter({ hasText: singleQuestion });
   await late.or(previousReply).or(native).waitFor();
   if (await previousReply.isVisible()) {
     await saveScreenshot(previousReply, 'late-question-before');
@@ -44,7 +46,7 @@ export async function checkQuestionReplies({ page, recordMessage, setTheme, save
   assert.equal(await previousReply.count(), 0);
   assert.equal(await content.locator(nativeHook).count(), 0, 'no second native question bubble in Chat');
   assert.equal(await content.getByText(/answer_to_pending_question/).count(), 0, 'no generic reply JSON bubble in Chat');
-  const bubble = late.locator('[data-message-bubble]');
+  const bubble = late.locator(bubbleHook);
   const prompt = late.locator(promptHook).first();
   const answer = late.locator(answerHook).first();
   const copy = late.getByRole('button', { name: 'Copy question and answer', exact: true });
@@ -114,11 +116,10 @@ export async function checkQuestionReplies({ page, recordMessage, setTheme, save
   }
   assert.notEqual(backgrounds[0], backgrounds[1], 'the bubble follows the host theme');
 
-  const lateTurn = await late.locator(`xpath=ancestor::*[@data-chat-flow-kind='question-reply'][1]`).getAttribute('data-chat-turn');
+  const lateTurn = await late.getAttribute('data-chat-turn');
   assert.ok(lateTurn);
-  const lateToolHook = '[data-tool="ask_user_question"]';
-  const originalLateTool = content.locator(`[data-chat-turn="${lateTurn}"] ${lateToolHook}`);
-  const lateProcess = content.locator(`[data-chat-turn="${lateTurn}"][data-step-process]`).filter({ has: page.locator(lateToolHook) });
+  const originalLateTool = content.locator(`[data-chat-turn="${lateTurn}"] ${questionToolHook}`);
+  const lateProcess = content.locator(`[data-chat-turn="${lateTurn}"][data-step-process]`).filter({ has: page.locator(questionToolHook) });
   if (await lateProcess.count() && !await originalLateTool.isVisible()) {
     await lateProcess.locator(':scope > div:first-child > button[aria-expanded="false"]').click();
   }
@@ -159,7 +160,7 @@ export async function checkQuestionReplies({ page, recordMessage, setTheme, save
   const overlayFallback = content.locator('[data-chain-overlay-fallback="conversation.composer"]');
   assert.equal(await overlayFallback.evaluate(node => node.style.display), 'contents', 'renderer itself exposes its natural fallback; no hidden-composer CSS override');
   await saveScreenshot(content, 'question-coexist-keyed-card-native-draft-model');
-  assert.equal(await replies.count(), 0, 'the new question is not yet a submitted record');
+  assert.equal(await replies.count(), 1, 'the pending question adds no bubble before submission');
   const north = pending.getByRole('checkbox', { name: 'North region', exact: true });
   await north.click();
   // Closing a keyed card hides it, never answers/cancels the request. The
@@ -218,37 +219,45 @@ export async function checkQuestionReplies({ page, recordMessage, setTheme, save
   await residentEditor.fill('');
   await residentNode.dispose();
   await editorNode.dispose();
-  const batch = replies.filter({ hasText: 'Asked 2 questions' });
-  const batchSummary = batch.locator(':scope > summary');
-  await batchSummary.waitFor({ state: 'attached' });
-  const batchTurn = await batch.locator(`xpath=ancestor::*[@data-chat-flow-kind='question-reply'][1]`).getAttribute('data-chat-turn');
-  assert.ok(batchTurn, 'the answered tool is part of its host turn');
-  const turnProcess = content.locator(`[data-chat-turn="${batchTurn}"][data-chat-flow-kind="turn-process"]`);
-  const completion = turnProcess.getByRole('button', { name: /^Completed in / });
-  await completion.waitFor();
-  if (await completion.getAttribute('aria-expanded') === 'false') await completion.click();
-  const processGroup = content.locator(`[data-chat-turn="${batchTurn}"][data-step-process]`).filter({ has: batch });
-  if (await processGroup.count() && !await batchSummary.isVisible()) {
-    await processGroup.locator(':scope > div:first-child > button[aria-expanded="false"]').click();
+  const batch = replies.filter({ hasText: foregroundQuestion });
+  const foregroundSummary = content.locator(`details${replyHook}`).filter({ hasText: foregroundQuestion });
+  await batch.or(foregroundSummary).waitFor();
+  if (await foregroundSummary.isVisible()) {
+    await foregroundSummary.locator('summary').click();
+    await saveScreenshot(foregroundSummary, 'foreground-reply-before');
+    assert.fail('The foreground submission still requires expanding its Chat reply.');
   }
-  await batchSummary.waitFor();
-  const followingReply = content.getByText('The recorded answers were received.', { exact: true });
-  assert.ok(await batch.evaluate((node, turn) => {
-    const after = [...document.querySelectorAll(`[data-chat-turn="${turn}"][data-chat-flow-kind="assistant-step"]`)]
-      .find(row => row.textContent.includes('The recorded answers were received.'));
-    return after && Boolean(node.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING);
-  }, batchTurn), 'the projected tool reply stays in its completed turn before the assistant follow-up');
-  await followingReply.waitFor();
-  assert.equal(await replies.count(), 1, 'one disclosure for the foreground submission');
+  assert.equal(await batch.count(), 1, 'one bubble for the foreground submission');
   assert.equal(await late.count(), 1, 'the foreground submission leaves the late bubble in place');
   assert.equal(await content.locator(nativeHook).count(), 0);
-  assert.equal(await batch.evaluate(node => node.open), false);
-  await batchSummary.press('Enter');
-  await batch.locator(answerHook).first().waitFor();
-  await batchSummary.press('Space');
-  await batch.locator(answerHook).first().waitFor({ state: 'hidden' });
-  await batchSummary.click();
-  await saveScreenshot(content, 'question-reply-completed-process');
+  const batchTurn = await batch.getAttribute('data-chat-turn');
+  assert.ok(batchTurn, 'the answered tool is part of its host turn');
+  const turnScope = `[data-chat-turn="${batchTurn}"]`;
+  const completion = content.locator(`${turnScope}[data-chat-flow-kind="turn-process"]`)
+    .getByRole('button', { name: /^Completed in / });
+  const followingReply = content.getByText('The recorded answers were received.', { exact: true });
+  await followingReply.waitFor();
+  assert.ok(await batch.evaluate((node, turnScope) => {
+    const after = [...document.querySelectorAll(`${turnScope}[data-chat-flow-kind="assistant-step"]`)]
+      .find(row => row.textContent.includes('The recorded answers were received.'));
+    return after && Boolean(node.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }, turnScope), 'the foreground bubble precedes the assistant follow-up in the same turn');
+  await completion.waitFor();
+  if (await completion.getAttribute('aria-expanded') === 'true') await completion.click();
+  await batch.locator(answerHook).last().waitFor();
+  await saveScreenshot(batch, 'foreground-reply-after');
+  if (await completion.getAttribute('aria-expanded') === 'false') await completion.click();
+  const foregroundTool = content.locator(`${turnScope} ${questionToolHook}`);
+  const foregroundProcess = content.locator(`${turnScope}[data-step-process]`).filter({ has: page.locator(questionToolHook) });
+  if (await foregroundProcess.count() && !await foregroundTool.isVisible()) {
+    await foregroundProcess.locator(':scope > div:first-child > button[aria-expanded="false"]').click();
+  }
+  await foregroundTool.locator('button[aria-expanded="false"]').click();
+  await foregroundTool.getByText(foregroundQuestion, { exact: true }).waitFor();
+  assert.ok((await foregroundTool.textContent()).includes(customReference), 'the original foreground tool shows the submitted answer');
+  await completion.click();
+  await foregroundTool.waitFor({ state: 'hidden' });
+  await batch.locator(answerHook).last().waitFor();
   const batchPrompts = await batch.locator(promptHook).allTextContents();
   const batchAnswers = await batch.locator(answerHook).allTextContents();
   assert.deepEqual(batchPrompts.map(text => text.trim()), ['Which fixture regions should be included?', 'Which exact reference should be preserved?']);
@@ -272,8 +281,8 @@ export async function checkQuestionReplies({ page, recordMessage, setTheme, save
     await batch.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
     const bounds = await batch.locator(answerHook).last().evaluate(node => {
       const rect = node.getBoundingClientRect();
-      const details = node.closest('details');
-      return { right: rect.right, viewport: innerWidth, client: details.clientWidth, scroll: details.scrollWidth,
+      const bubble = node.closest('[data-message-bubble]');
+      return { right: rect.right, viewport: innerWidth, client: bubble.clientWidth, scroll: bubble.scrollWidth,
         wrapped: rect.height > parseFloat(getComputedStyle(node).lineHeight) };
     });
     assert.ok(bounds.wrapped && bounds.right <= bounds.viewport && bounds.scroll <= bounds.client + 1,
@@ -306,8 +315,8 @@ export async function checkQuestionReplies({ page, recordMessage, setTheme, save
     'native Trajectory keeps the actual question tool result and custom answer payload');
   await trajectoryRows.filter({ hasText: 'ask_user_question' }).filter({ hasText: singleQuestion }).first().waitFor();
   await trajectoryRows.filter({ hasText: 'answer_to_pending_question' }).filter({ hasText: singleQuestion }).first().waitFor();
-  assert.equal(await page.locator(`${replyHook}, ${lateHook}`).count(), 0, 'Workbench only replaces the Chat renderer');
+  assert.equal(await page.locator(`${replySeat} ${bubbleHook}, ${replyHook}`).count(), 0, 'Workbench only replaces the Chat renderer');
   await chat.click();
-  await batchSummary.waitFor();
-  console.log('PASS isolated Chromium: question replies stay in transcript order, disclose by pointer and keyboard, preserve answers and native pending submission, and render transparently in both themes and a narrow window; Trajectory remains native.');
+  await batch.locator(answerHook).last().waitFor();
+  console.log('PASS isolated Chromium: foreground and late replies use one bubble each, preserve their process records and native pending submission, and fit both themes and a narrow window; Trajectory remains native.');
 }

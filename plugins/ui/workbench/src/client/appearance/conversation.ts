@@ -59,26 +59,24 @@ html[data-dsh-workbench] [data-conversation-content] [data-chat-flow-kind="turn-
   line-height: 16px;
 }
 
-/* An answer admitted as a conversation input uses the normal user surface. */
-[data-wb-late-question-reply] {
+div[data-wb-question-reply] {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   min-inline-size: 0;
   color: var(--dsw-alias-label-secondary);
 }
-[data-wb-late-question-reply] > [data-message-bubble] {
+div[data-wb-question-reply] > [data-message-bubble] {
   min-inline-size: 0;
   max-inline-size: min(calc(var(--dsh-chat-content-width, 748px) * .702), 88%);
 }
-[data-wb-late-question-reply] .wb-question-reply-body { margin: 0; }
-[data-wb-late-question-reply] [data-wb-question-prompt] {
+div[data-wb-question-reply] .wb-question-reply-body { margin: 0; }
+[data-wb-question-prompt] {
   color: color-mix(in srgb, currentColor 80%, transparent);
 }
-[data-wb-late-question-reply] [data-wb-question-answer] { color: inherit; }
-[data-wb-late-question-reply] .wb-question-reply-actions { justify-content: flex-end; }
+div[data-wb-question-reply] .wb-question-reply-actions { justify-content: flex-end; }
 
-[data-wb-question-reply] {
+details[data-wb-question-reply] {
   min-inline-size: 0;
   text-align: start;
   font-family: var(--wb-conversation-font, system-ui, sans-serif);
@@ -102,7 +100,7 @@ html[data-dsh-workbench] [data-conversation-content] [data-chat-flow-kind="turn-
 [data-wb-question-reply] > summary > svg { flex: none; }
 [data-wb-question-reply][open] .wb-question-reply-chevron { transform: rotate(90deg); }
 [data-wb-question-reply] > summary:hover { color: var(--dsw-alias-label-primary); }
-:is([data-wb-question-reply], [data-wb-late-question-reply]) :is(summary, button):focus-visible {
+[data-wb-question-reply] :is(summary, button):focus-visible {
   outline: 2px solid var(--dsw-alias-label-primary);
   outline-offset: 2px;
 }
@@ -112,7 +110,7 @@ html[data-dsh-workbench] [data-conversation-content] [data-chat-flow-kind="turn-
   overflow-wrap: anywhere;
 }
 .wb-question-reply-body > div + div { margin-block-start: 12px; }
-[data-wb-question-answer] { color: var(--dsw-alias-label-primary); }
+details[data-wb-question-reply] [data-wb-question-answer] { color: var(--dsw-alias-label-primary); }
 dd[data-wb-question-answer] { margin: 4px 0 0; }
 .wb-question-reply-copy-field {
   position: absolute;

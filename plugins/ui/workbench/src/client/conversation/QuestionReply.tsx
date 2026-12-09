@@ -20,7 +20,7 @@ declare module '@deepseek-ai/dsh-client-ui-chat/client' {
 
 type Props = PropsRuntime<'conversation.chat.node', 'question-reply'> & PropsLocale<'workbench'>;
 
-export function QuestionReply({ node: { data, groupTree }, t }: Props) {
+export function QuestionReply({ node: { data }, t }: Props) {
   const [copyStatus, setCopyStatus] = useState<'copied' | 'failed'>();
   const copyTimeout = useRef<ReturnType<typeof setTimeout>>();
   const copyRequest = useRef(0);
@@ -84,9 +84,8 @@ export function QuestionReply({ node: { data, groupTree }, t }: Props) {
     <textarea className="wb-question-reply-copy-field" ref={copyInput} readOnly tabIndex={-1} aria-hidden="true" />
   </div>;
 
-  // The host projects answers to a pending call as conversation inputs.
-  if (count > 0 && (groupTree === 'input' || groupTree === 'exchange')) {
-    return <div data-wb-late-question-reply={data.callId} role="group" aria-label={t('questionReplyRecorded')}>
+  if (count > 0) {
+    return <div data-wb-question-reply={data.callId} role="group" aria-label={t('questionReplyRecorded')}>
       <UserMessageBubble data-message-bubble="">{body}</UserMessageBubble>
       {actions}
     </div>;
@@ -97,7 +96,7 @@ export function QuestionReply({ node: { data, groupTree }, t }: Props) {
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" aria-hidden="true">
         <circle cx="8" cy="8" r="6"/><path d="M6.2 6.15a1.8 1.8 0 0 1 3.6 0c0 1.2-1.8 1.45-1.8 2.6m0 2.1h.01"/>
       </svg>
-      <span>{count === 0 ? t('questionReplyRecorded') : count === 1 ? t('questionReplyOne') : t('questionReplyMany').replace('{count}', count.toLocaleString(locale))}</span>
+      <span>{t('questionReplyRecorded')}</span>
       <svg className="wb-question-reply-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="m6 4 4 4-4 4"/>
       </svg>
