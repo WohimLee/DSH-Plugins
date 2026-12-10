@@ -211,7 +211,15 @@ export function WorkspaceTree({ wide, expandSidebar, useSectionScroller, useTree
   const toggle = (id: string) => setCollapsed(previous => {
     const next = new Set(previous);
     if (next.has(id)) next.delete(id);
-    else next.add(id);
+    else {
+      const pending = [id];
+      if (id === defaultSection && !tree.ungroupedInRecents) pending.push(ungrouped);
+      while (pending.length > 0) {
+        const parent = pending.pop()!;
+        next.add(parent);
+        for (const child of grouped.get(parent) ?? []) pending.push(child);
+      }
+    }
     return next;
   });
   const save = (change: (current: TreeState) => TreeState) => {
