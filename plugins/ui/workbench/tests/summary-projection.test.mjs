@@ -94,6 +94,27 @@ test('created but unnamed ordinary roots remain discoverable without changing id
   assert.equal('parentId' in f.value, false);
 });
 
+test('each accepted dispatch keeps its source turn and retries do not insert a second row', () => {
+  const f = fold();
+  const dispatch = (callId, target, messageId, turn, accepted = true, handoffTarget = target) => {
+    f.event(call(callId, { turn }));
+    const settled = result(callId, output(target, { handoff: { sessionId: handoffTarget, messageId, accepted } }));
+    f.event({ ...settled, data: { ...settled.data, turn } });
+  };
+  dispatch('first', 'a', 'dispatch-a', 1);
+  dispatch('parallel', 'b', 'dispatch-b', 1);
+  dispatch('retry', 'a', 'dispatch-a', 2);
+  dispatch('rejected', 'c', 'dispatch-c', 2, false);
+  dispatch('wrong-target', 'd', 'dispatch-d', 2, true, 'b');
+  dispatch('other', 'e', 'dispatch-e', 2);
+  assert.deepEqual(f.value.dispatches, [
+    { turn: 1, sessionId: 'a', messageId: 'dispatch-a', title: 'Synthetic title' },
+    { turn: 1, sessionId: 'b', messageId: 'dispatch-b', title: 'Synthetic title' },
+    { turn: 2, sessionId: 'e', messageId: 'dispatch-e', title: 'Synthetic title' },
+  ]);
+  assert.deepEqual(projection.stateSchema.parse(JSON.parse(JSON.stringify(f.state))), f.state);
+});
+
 test('step and turn boundaries discard unmatched calls and cannot attribute mismatched settlements', () => {
   const f = fold();
   f.event(call('mismatch'));

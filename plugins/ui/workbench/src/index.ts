@@ -12,6 +12,7 @@ import type { WorkspaceSnapshot, WorkspaceSnapshotRequest } from './remote.js';
 import { deleteSession, finishSessionDeletions, pendingSessionDeletions } from './delete-session.js';
 import { notificationProjection } from './notification-projection.js';
 import { createdChatsProjection } from './created-chats-projection.js';
+import { dispatchStatusProjection } from './dispatch-status-projection.js';
 
 import { SshConnection } from './ssh.js';
 
@@ -153,6 +154,7 @@ export async function apply(ctx: Context): Promise<void> {
   // register is owned by this plugin's fiber. Do not open sessions or read the handle here.
   await ctx.sessionProjections.register(notificationProjection);
   await ctx.sessionProjections.register(createdChatsProjection);
+  await ctx.sessionProjections.register(dispatchStatusProjection);
   new WorkbenchSessions(ctx);
   const lifetime = new AbortController();
   ctx.effect(() => () => lifetime.abort());

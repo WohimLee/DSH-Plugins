@@ -1,26 +1,22 @@
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection';
 import { z } from 'zod';
-import type { WorkbenchCreatedChats } from './summary-types.js';
+import { bridgeId, launchToolName, readBridgeCreation } from './bridge-creation.js';
+import type { WorkbenchCreatedChats, WorkbenchDispatch } from './summary-types.js';
 
+export { createdResultTextLimit } from './bridge-creation.js';
 export const createdChatsLimit = 200;
 export const createdCallsLimit = 256;
-export const createdResultTextLimit = 65536;
-const sessionId = z.string().min(1).max(256).regex(/^[^\u0000-\u001f\u007f]+$/u);
+const dispatchSchema: z.ZodType<WorkbenchDispatch> = z.strictObject({
+  turn: z.number().int().nonnegative(), sessionId: bridgeId, messageId: bridgeId, title: z.string().nullable(),
+});
 const createdSchema: z.ZodType<WorkbenchCreatedChats> = z.strictObject({
-  ids: z.array(sessionId).max(createdChatsLimit), truncated: z.boolean(),
+  ids: z.array(bridgeId).max(createdChatsLimit), truncated: z.boolean(),
+  dispatches: z.array(dispatchSchema).max(createdChatsLimit).optional(),
 });
 const pendingSchema = z.strictObject({ turn: z.number().int().nonnegative(), step: z.number().int().nonnegative() });
 const stateSchema = z.strictObject({
-  ownStart: z.number().int().nonnegative(), self: sessionId,
+  ownStart: z.number().int().nonnegative(), self: bridgeId,
   pending: z.record(z.string(), pendingSchema), created: createdSchema,
-});
-// This is the Bridge's successful tool-return shape, including cases in which
-// creation succeeded but naming or placement needs follow-up. Those sessions
-// exist independently; named:false is not a failure to create.
-const bridgeResult = z.object({
-  sessionId, named: z.boolean(), title: z.string().nullable(),
-  workspaceAttached: z.boolean().nullable(), notice: z.string().nullable(),
-  sidebarPlacementStored: z.boolean().nullable().optional(),
 });
 
 /**
@@ -30,7 +26,7 @@ const bridgeResult = z.object({
  * dispatch. Unsupported wrapper text is deliberately not recursively searched.
  */
 export const createdChatsProjection = {
-  key: 'workbenchCreatedChats', stateVersion: 1,
+  key: 'workbenchCreatedChats', stateVersion: 2,
   stateSchema,
   init: (header, inheritedEventCount) => ({
     ownStart: Number(inheritedEventCount), self: header.id, pending: {}, created: { ids: [], truncated: false },
@@ -42,7 +38,7 @@ export const createdChatsProjection = {
       return Object.keys(state.pending).length ? { ...state, pending: {} } : state;
     }
     if (event.type === 'tool/call') {
-      if (event.data.name !== 'session_bridge_create') return state;
+      if (event.data.name !== launchToolName) return state;
       const { callId, turn, step } = event.data;
       // Prefix raw IDs so even a legitimate '__proto__' survives JSON/schema checkpoints.
       const key = `call:${callId}`;
@@ -60,20 +56,24 @@ export const createdChatsProjection = {
     const pending = { ...state.pending };
     delete pending[key];
     const settled = { ...state, pending };
-    if (!call || call.turn !== turn || call.step !== step || message.isError) return settled;
-    // Bridge output.render emits exactly one text JSON block. Do not mistake a
-    // quoted ID, another tool's result, a nested wrapper, or failure for creation.
-    const block = message.content.length === 1 ? message.content[0] : undefined;
-    if (block?.type !== 'text' || block.text.length > createdResultTextLimit) return settled;
-    let value: unknown;
-    try { value = JSON.parse(block.text); } catch { return settled; }
-    const parsed = bridgeResult.safeParse(value);
-    if (!parsed.success || parsed.data.sessionId === state.self) return settled;
-    const id = parsed.data.sessionId;
-    if (state.created.ids[0] === id) return settled;
-    const ids = [id, ...state.created.ids.filter(previous => previous !== id)];
-    const truncated = state.created.truncated || ids.length > createdChatsLimit;
-    return { ...settled, created: { ids: ids.slice(0, createdChatsLimit), truncated } };
+    if (!call || call.turn !== turn || call.step !== step) return settled;
+    const result = readBridgeCreation(message);
+    if (!result || result.sessionId === state.self) return settled;
+    const { sessionId: id, title, handoffId } = result;
+    const ids = state.created.ids[0] === id ? state.created.ids
+      : [id, ...state.created.ids.filter(previous => previous !== id)];
+    // A create-only call still belongs in Summary. Only an accepted handoff
+    // adds a Chat row, and replays of the same receipt do not make a new row.
+    let dispatches = state.created.dispatches;
+    if (handoffId !== undefined && !dispatches?.some(dispatch => dispatch.sessionId === id && dispatch.messageId === handoffId)) {
+      dispatches = [...(dispatches ?? []), { turn, sessionId: id, messageId: handoffId, title: title?.slice(0, 256) ?? null }];
+    }
+    if (ids === state.created.ids && dispatches === state.created.dispatches) return settled;
+    const truncated = state.created.truncated || ids.length > createdChatsLimit
+      || (dispatches?.length ?? 0) > createdChatsLimit;
+    return { ...settled, created: { ids: ids.slice(0, createdChatsLimit), truncated,
+      ...dispatches === undefined ? {} : { dispatches: dispatches.slice(-createdChatsLimit) },
+    } };
   },
   wire: { viewSchema: createdSchema, view: state => state.created, summary: false },
 } satisfies ProjectionDefinition<'workbenchCreatedChats', z.infer<typeof stateSchema>>;

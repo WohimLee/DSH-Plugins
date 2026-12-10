@@ -21,6 +21,8 @@ import { messages } from './messages.js';
 import { QuestionReply } from './conversation/QuestionReply.js';
 import { registerForegroundRead } from './conversation/ForegroundRead.js';
 import { registerTurnTriggers } from './conversation/turn-trigger-register.js';
+import { registerDispatchedChats } from './conversation/DispatchedChats.js';
+import { createDispatchStatusReader } from './conversation/dispatch-status.js';
 import { registerQuestionCoexist } from './conversation/question-coexist-register.js';
 import { registerUnnamedQuestionCoexist } from './conversation/unnamed-question-register.js';
 import { LocalFilePreview } from './conversation/LocalFilePreview.js';
@@ -34,7 +36,7 @@ import { createSidebarNotice } from './workspace/SidebarNotice.js';
 import { createTreeStore } from './workspace/store.js';
 import { createViewToggle, registerWorkspaceView } from './workspace/view.js';
 
-export const inject = ['slots', 'layout', 'uiSession', 'uiWorkspace', 'locale', 'remoteAccess', 'sessions', 'workspaces', 'sidebarRight', 'sidebarRightTabs', 'remote', 'remote.workspace', 'remote.workspaceFiles', 'remote.session', 'remote.directoryPicker'];
+export const inject = ['slots', 'layout', 'uiSession', 'uiWorkspace', 'uiConversation', 'locale', 'remoteAccess', 'sessions', 'workspaces', 'sidebarRight', 'sidebarRightTabs', 'remote', 'remote.workspace', 'remote.workspaceFiles', 'remote.session', 'remote.directoryPicker'];
 
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const unmount = await ctx.remote.$mount(contribution);
@@ -69,6 +71,7 @@ function assemble(ctx: Context): void {
   registerQuestionCoexist(ctx);
   registerUnnamedQuestionCoexist(ctx);
   registerTurnTriggers(ctx);
+  registerDispatchedChats(ctx, openSession, createDispatchStatusReader(ctx));
   ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
     name: 'conversation.input.left', id: 'dsh-workbench:local-file-preview', order: 100, locale: 'workbench',
   }, LocalFilePreview));

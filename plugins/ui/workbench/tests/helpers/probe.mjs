@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
+import { dispatchedChatsFixture } from './dispatched-chats.mjs';
 
 // An independent plugin exercises public Host services and Client slots. All
 // session events are synthetic; the fixture never requests a model.
@@ -51,6 +52,7 @@ export async function createProbe(temp, runtimeVersion, { unreadRecoveryOnly = f
 import { existsSync, readFileSync, unwatchFile, watchFile } from 'node:fs';
 import { realpath, rename, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+${dispatchedChatsFixture.toString()}
 export const inject = ['workspaceController', 'sessionController', 'agents', 'sessions', 'sessionPersistence', 'attachments', 'schedule', 'userQuestions', 'approval', 'workingDirectory'];
 export async function apply(ctx, config) {
   const { workspace } = await ctx.workspaceController.create({ path: config.path });
@@ -449,6 +451,16 @@ export async function apply(ctx, config) {
     // fs polling may notify twice for a truncate/write; each issued event is consumed once.
     if (eventId && lastActivityEvent === eventId) return;
     lastActivityEvent = eventId;
+    if (id === 'dispatched-chats-fixture') {
+      const report = async value => {
+        const path = config.activity + '.dispatched-chats';
+        await writeFile(path + '.tmp', JSON.stringify({ eventId, ...value }));
+        await rename(path + '.tmp', path);
+      };
+      void dispatchedChatsFixture(ctx, config, JSON.parse(text), randomUUID)
+        .then(() => report({}), error => report({ error: String(error) }));
+      return;
+    }
     if (id === 'summary-context-fixture') {
       const report = async value => {
         const path = config.activity + '.summary-context';

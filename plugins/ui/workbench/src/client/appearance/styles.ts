@@ -7,6 +7,7 @@ import { scheduledStyles } from './scheduled.js';
 import { filePreviewStyles } from './file-preview.js';
 import { scheduledTriggerStyles } from '../conversation/scheduled-trigger-style.js';
 import { systemTriggerStyles } from '../conversation/system-trigger-style.js';
+import { dispatchedChatStyles } from '../conversation/dispatched-chat-style.js';
 
 const toolFrame = 'html[data-dsh-workbench] [data-slot="root"] > div:has(> div > [data-global-panel])';
 const pluginsFrame = `${toolFrame}:not([data-sidebar-drawer]):has([data-workbench-plugins-navigation]):has([data-plugin-panel])`;
@@ -20,6 +21,7 @@ const settingsSeat = '[data-slot="sidebar.settings"]';
 const launcher = '[data-slot="settings.launcher"]';
 
 export const stylesheet = `
+${dispatchedChatStyles}
 html[data-dsh-workbench] { --dsh-workbench-rail: 52px; }
 html[data-dsh-workbench] [data-slot="root"] > div {
   margin-inline-start: var(--dsh-workbench-rail);

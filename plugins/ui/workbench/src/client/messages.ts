@@ -2,6 +2,16 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap { workbench: keyof typeof zh }
 }
 const zh = {
+  dispatchedChats: '派发的会话',
+  dispatchedChatUntitled: '未命名会话',
+  dispatchedChatArchived: '已归档',
+  dispatchedChatUnavailable: '会话不可用',
+  dispatchStatus_dispatched: '已派发',
+  dispatchStatus_running: '运行中',
+  dispatchStatus_completed: '已完成',
+  dispatchStatus_failed: '失败',
+  dispatchStatus_cancelled: '已停止',
+  dispatchStatus_unknown: '状态暂不可用',
   servers: '服务器',
   sshOverview: '概览',
   sshAddServer: '添加服务器',
@@ -163,6 +173,16 @@ const zh = {
   saveFailed: '无法保存侧栏更改。', pinFailed: '无法更新会话置顶状态。', invalidMove: '项目不能移入自身或它的子项目。',
 };
 const en: Record<keyof typeof zh, string> = {
+  dispatchedChats: 'Dispatched chats',
+  dispatchedChatUntitled: 'Untitled chat',
+  dispatchedChatArchived: 'Archived',
+  dispatchedChatUnavailable: 'Chat unavailable',
+  dispatchStatus_dispatched: 'Dispatched',
+  dispatchStatus_running: 'Running',
+  dispatchStatus_completed: 'Completed',
+  dispatchStatus_failed: 'Failed',
+  dispatchStatus_cancelled: 'Stopped',
+  dispatchStatus_unknown: 'Status unavailable',
   servers: 'Servers',
   sshOverview: 'Overview',
   sshAddServer: 'Add Server',

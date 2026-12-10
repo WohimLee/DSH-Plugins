@@ -14,6 +14,7 @@ import { checkTurnError } from './helpers/turn-error.mjs';
 import { verifyChatWidthControls } from './helpers/chat-width.mjs';
 import { checkPanelMenu } from './helpers/panel-menu.mjs';
 import { checkSummaryContext } from './helpers/summary-context.mjs';
+import { checkDispatchedChats } from './helpers/dispatched-chats.mjs';
 
 const directory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(directory, '../../..');
@@ -718,6 +719,12 @@ try {
     await checkSummaryContext({ page, dismissSignIn, hotOnly: process.argv.includes('--summary-context-hot-only'),
       fixture: action => runActivityFixture('summary-context-fixture', action, 'summary-context'),
       restart: async () => { await host.stop(); host = await startHost('0', searchPatch); await page.goto(host.url); await dismissSignIn(); },
+    });
+    assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--dispatched-chats-only')) {
+    console.log(`DSH: ${runtimeVersion}; Browser: ${browser.version()}; Artifact: ${artifact}`);
+    await checkDispatchedChats({ page, dismissSignIn,
+      fixture: action => runActivityFixture('dispatched-chats-fixture', JSON.stringify(action), 'dispatched-chats'),
     });
     assert.deepEqual(errors, []);
   } else if (process.argv.includes('--panel-menu-only')) {
@@ -4203,6 +4210,11 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   console.log((await run(process.execPath, [fileURLToPath(import.meta.url), '--summary-context-only'], directory, {
     ...env, DSH_TEST_ARTIFACT: artifact, DSH_TEST_CLI: cli,
     DSH_TEST_ARTIFACTS: process.env.DSH_TEST_ARTIFACTS ? resolve(process.env.DSH_TEST_ARTIFACTS, 'summary-context') : undefined,
+    DSH_TEST_BROWSER_EXECUTABLE: process.env.DSH_TEST_BROWSER_EXECUTABLE,
+  })).trim());
+  console.log((await run(process.execPath, [fileURLToPath(import.meta.url), '--dispatched-chats-only'], directory, {
+    ...env, DSH_TEST_ARTIFACT: artifact, DSH_TEST_CLI: cli,
+    DSH_TEST_ARTIFACTS: process.env.DSH_TEST_ARTIFACTS ? resolve(process.env.DSH_TEST_ARTIFACTS, 'dispatched-chats') : undefined,
     DSH_TEST_BROWSER_EXECUTABLE: process.env.DSH_TEST_BROWSER_EXECUTABLE,
   })).trim());
   console.log((await run(process.execPath, [fileURLToPath(import.meta.url), '--unread-recovery-only'], directory, {

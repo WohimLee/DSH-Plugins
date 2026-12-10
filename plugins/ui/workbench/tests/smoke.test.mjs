@@ -92,6 +92,7 @@ test('Client factory preserves native slot owners; disposal restores native navi
     sidebarRight: { mounted: { getSnapshot: () => undefined, subscribe: () => () => {} } },
     sidebarRightTabs: { register: () => () => {}, entries: () => [], guide: () => [], subscribe: () => () => {} },
     uiWorkspace: { startSession() {}, openSession() {} },
+    uiConversation: { events: { register: () => () => {} } },
     workspaces: { list },
     sessions: { list },
   };
@@ -113,6 +114,8 @@ test('Client factory preserves native slot owners; disposal restores native navi
     assert.notEqual(chatEntry('turn-trigger'), NativeTrigger);
     assert.equal(chatEntry('tool-call'), NativeTool);
     assert.equal(chatEntry('turn-tail'), NativeTurnTail);
+    assert.equal(typeof chatEntry('workbench-dispatched-chats'), 'function');
+    assert.equal(core.entriesOfSlot('conversation.chat.turnTail').length, 1);
     assert.ok(core.entriesOfSlot('conversation.session.header.utilities').some(entry => entry.options.id === 'dsh-workbench:foreground-read'));
     assert.ok(events.get('connection/reset')?.size > 0, 'Summary owns an explicit connection invalidation listener');
   } finally { for (const off of cleanups.reverse()) await off(); }
@@ -127,6 +130,7 @@ test('Client factory preserves native slot owners; disposal restores native navi
   assert.equal(chatEntry('turn-trigger'), NativeTrigger);
   assert.equal(chatEntry('tool-call'), NativeTool);
   assert.equal(chatEntry('turn-tail'), NativeTurnTail);
+  assert.equal(chatEntry('workbench-dispatched-chats'), undefined);
   assert.equal(core.entriesOfSlot('conversation.chat.turnTail').length, 0);
   assert.ok([...events.values()].every(listeners => listeners.size === 0), 'unload releases Summary connection listeners');
 });
