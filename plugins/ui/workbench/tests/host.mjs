@@ -730,6 +730,9 @@ try {
   } else if (process.argv.includes('--panel-menu-only')) {
     await checkPanelMenu(page);
     assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--window-drag-only')) {
+    await checkWindowDrag(page);
+    assert.deepEqual(errors, []);
   } else if (unreadRecoveryOnly) {
     console.log(`DSH: ${runtimeVersion}; Browser: ${browser.version()}; Artifact: ${artifact}`);
     await checkUnreadRecovery();

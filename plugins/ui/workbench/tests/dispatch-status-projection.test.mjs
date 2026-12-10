@@ -135,6 +135,42 @@ test('the retained history is bounded without converting an absent receipt into 
   assert.ok(projection.stateSchema.safeParse(f.state).success);
 });
 
+test('only the final readable reply of a completed dispatch contributes a history cursor', () => {
+  const f = fold();
+  const startStep = (turn, step) => f.event({ type: 'step/start', data: { turn, step } });
+  const answer = (turn, step, content) => f.event({
+    type: 'assistant/message', surfaceOp: 'append', data: { turn, step, message: { content } },
+  });
+  const text = value => ({ type: 'text', text: value });
+  const a = relay('a');
+  f.event(splice([a]));
+  f.event(start(1));
+  f.event(splice([], { removedCount: 1 }));
+  startStep(1, 1);
+  f.event(input(a));
+  answer(1, 1, [text('Checking.'), { type: 'tool-call' }]);
+  startStep(1, 2);
+  const reply = answer(1, 2, [text('Actual result.')]);
+  assert.deepEqual(f.view.replySeqs, {});
+  f.event(end(1, 'completed'));
+  assert.deepEqual(f.view.replySeqs, { [dispatchStatusKey('a')]: reply.seq });
+
+  const b = relay('b');
+  f.event(splice([b]));
+  f.event(start(2));
+  f.event(splice([], { removedCount: 1 }));
+  startStep(2, 1);
+  f.event(input(b));
+  answer(2, 1, [text('Failed attempt.')]);
+  f.event(end(2, 'error'));
+  f.event(start(3));
+  startStep(3, 1);
+  answer(3, 1, [text('Later unrelated answer.')]);
+  f.event(end(3, 'completed'));
+  assert.deepEqual(f.view.replySeqs, { [dispatchStatusKey('a')]: reply.seq });
+  assert.doesNotMatch(JSON.stringify(f.view), /Actual result|Failed attempt|Later unrelated/);
+});
+
 test('the rc.5 registry emits exact target changes for shared control and releases them on unload', async t => {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());

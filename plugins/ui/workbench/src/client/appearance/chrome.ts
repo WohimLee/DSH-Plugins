@@ -9,6 +9,7 @@ const darwinRoot = 'html[data-dsh-workbench][data-platform="darwin"]';
 const darwin = `${darwinRoot} ${managedFrame}`;
 const blockedFrame = `${frame}:is([data-sidebar-drawer]:not([data-sidebar-collapsed]), [data-rightbar-fullscreen])`;
 const dragRoot = `${darwinRoot}:not([data-fullscreen], :has(dialog:modal)) #root:not(:has(${blockedFrame})):is(:not(:has(${frame} ${globalPanel})), :has(${frame} ${management}))`;
+const homeTitleStrip = `${dragRoot} ${frame}:not([data-sidebar-collapsed], [data-sidebar-drawer]):not(:has(${globalPanel})) [data-slot="sidebar"] [data-window-drag]:has(> [data-workbench-home-title-drag])`;
 const sidebar = 'div:has(> [data-slot="sidebar"])';
 const rightPanel = '> [data-rightbar-col] [data-sidebar-right-panel="push"][data-sidebar-right-open]';
 const rightHandle = `${managed}:has(${rightPanel}) > [data-side="rightbar"]`;
@@ -113,6 +114,19 @@ ${dragRoot}::before {
   block-size: var(--dsh-frame-top-clearance, 48px);
   pointer-events: none;
   -webkit-app-region: drag;
+}
+[data-workbench-home-title-drag] { display: none; }
+/* A marked element goes through the host's macOS drag-region recollection.
+   The native traffic lights stay fixed while Workbench scales its content. */
+${homeTitleStrip} { position: relative; }
+${homeTitleStrip} > [data-workbench-home-title-drag] {
+  display: block;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: max(0px, calc(76px / var(--dsh-workbench-zoom, 1) - var(--dsh-workbench-rail, 0px)));
+  inset-inline-end: 48px;
+  block-size: min(100%, var(--dsh-frame-top-clearance, 48px));
+  pointer-events: none;
 }
 /* On management pages controls can scroll into the top strip. They are not
    necessarily inside a native drag row, so preserve their hit targets too. */

@@ -25,6 +25,9 @@ export function SectionAction({ children, wide, t, newSection, inline, toggleAct
   const home = usePanelInfo(info => info.activePanelId === null);
   if (!wide || !home || !inline) return children;
 
+  // On macOS the native window strip immediately precedes the brand row.
+  const previousRow = header?.previousElementSibling;
+  const windowStrip = previousRow?.hasAttribute('data-window-drag') ? previousRow : null;
   const actions = <div className="wb-section-action">
     <button type="button" className="wb-section-trigger wb-control wb-bell" aria-label={t('viewActivity')}
       aria-pressed={activityOpen} title={t('viewActivity')} onClick={toggleActivity}>
@@ -42,6 +45,7 @@ export function SectionAction({ children, wide, t, newSection, inline, toggleAct
       <Glyph icon="circleAdd" />{t('addSection')}
     </button>
     {header ? createPortal(actions, header) : actions}
+    {windowStrip && createPortal(<span data-workbench-home-title-drag="" data-window-drag="" aria-hidden="true" />, windowStrip)}
     {searchOpen && <SessionSearch t={t} sessions={sessions} workspaces={workspaces.items} archived={workspaces.archivedSessionIds}
       search={search} openSession={openSession} close={() => setSearchOpen(false)} />}
   </div>;

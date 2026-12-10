@@ -147,7 +147,7 @@ export async function dispatchedChatsFixture(ctx, config, request, randomUUID) {
   if (action === 'target-a-finish' || action === 'target-b-fail') {
     const targetA = action === 'target-a-finish';
     const agent = await getAgent(targets[targetA ? 0 : 1].id);
-    if (targetA) finish(agent, 1, 1, 'Fixture A finished.');
+    if (targetA) finish(agent, 1, 1, 'Fixture A finished. This is the completed answer for the original dispatched task. The card shows this answer without borrowing from a later turn in the same chat.');
     else finish(agent, 1, 1, undefined, { kind: 'error', error: { code: 'SERVER', message: 'Fixture B failed.' } });
     await flush(agent);
     return;
@@ -190,6 +190,14 @@ export async function checkDispatchedChats({ page, fixture, dismissSignIn }) {
     assert.deepEqual((await rows.evaluateAll(items => items.map(item => item.getAttribute('data-dispatched-session')))).sort(),
       ['workbench-dispatch-a', 'workbench-dispatch-b'], 'one row per target, excluding the failed creation and retry duplicate');
   };
+  const checkStack = async row => {
+    assert.ok(await row.evaluate(button => {
+      const title = button.querySelector('.wb-dispatched-title').getBoundingClientRect();
+      const status = button.querySelector('.wb-dispatched-status').getBoundingClientRect();
+      const icon = button.querySelector('.wb-dispatched-icon').getBoundingClientRect();
+      return icon.right < title.left && Math.abs(title.left - status.left) < 1 && status.top >= title.bottom;
+    }), 'the conversation icon sits left of the stacked title and status');
+  };
 
   await page.getByRole('button', { name: 'Choose workspace', exact: true }).getByText('Default', { exact: true }).waitFor();
   await command('source-start');
@@ -207,6 +215,8 @@ export async function checkDispatchedChats({ page, fixture, dismissSignIn }) {
   await status('b', 'running');
   assert.ok(await card('a').getByText('Dispatch fixture A', { exact: true }).isVisible());
   assert.ok(await card('b').getByText('Dispatch fixture B', { exact: true }).isVisible());
+  await checkStack(card('a'));
+  await card('a').getByText('Running', { exact: true }).waitFor();
   await screenshot('dispatch-running-dark');
   await card('a').click();
   await targetA.waitFor();
@@ -230,14 +240,17 @@ export async function checkDispatchedChats({ page, fixture, dismissSignIn }) {
   await command('target-a-finish');
   await status('a', 'completed');
   await status('b', 'running');
+  await card('a').getByText(/^Fixture A finished\./).waitFor();
+  await screenshot('dispatch-completed-and-running-dark');
   await command('target-b-fail');
   await status('b', 'failed');
   await command('target-a-followup');
   await status('a', 'completed');
+  await card('a').getByText(/^Fixture A finished\./).waitFor();
   await screenshot('dispatch-completed-dark');
 
   await card('a').click();
-  await targetA.getByText('Fixture A finished.', { exact: true }).waitFor();
+  await targetA.getByText(/^Fixture A finished\./).waitFor();
   await targetA.getByText('Start an unrelated target task.', { exact: true }).waitFor();
   assert.equal(await targetA.locator('[data-workbench-dispatched-chats]').count(), 0);
   await command('target-a-followup-finish');
@@ -255,6 +268,7 @@ export async function checkDispatchedChats({ page, fixture, dismissSignIn }) {
   await status('a', 'completed');
   await status('b', 'failed');
   await checkRows('one historical group survives navigation and browser reload');
+  await card('a').getByText(/^Fixture A finished\./).waitFor();
   await page.emulateMedia({ colorScheme: 'light' });
   await page.setViewportSize({ width: 460, height: 900 });
   const drawer = page.locator('[data-sidebar-drawer]');
@@ -278,13 +292,17 @@ export async function checkDispatchedChats({ page, fixture, dismissSignIn }) {
     });
   });
   await checkRows('the original group stays usable on a narrow screen');
-  for (const [suffix, title, label] of [['a', 'Dispatch fixture A', 'Completed'], ['b', 'Dispatch fixture B', 'Failed']]) {
-    for (const value of [title, label]) {
+  for (const [suffix, values] of [['a', ['Dispatch fixture A']], ['b', ['Dispatch fixture B', 'Failed']]]) {
+    await checkStack(card(suffix));
+    for (const value of values) {
       const text = card(suffix).getByText(value, { exact: true });
       assert.ok(await text.isVisible() && await text.evaluate(el => el.scrollWidth <= el.clientWidth),
         `${value} remains readable without truncation on a narrow screen`);
     }
   }
+  const preview = card('a').getByText(/^Fixture A finished\./);
+  assert.ok(await preview.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'),
+    'the long completed preview truncates within the narrow card');
   assert.ok(await cards.evaluate(el => {
     const box = el.getBoundingClientRect();
     return box.x >= 0 && box.right <= window.innerWidth && el.scrollWidth <= el.clientWidth;

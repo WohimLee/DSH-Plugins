@@ -5,7 +5,7 @@ import type { WorkbenchDispatch } from '../../summary-types.js';
 import type { SessionId } from '../workspace/commands.js';
 import { Glyph } from '../workspace/Glyph.js';
 import { dispatchCue, dispatchCueDefinition } from './dispatch-cue.js';
-import { useDispatchStatus, type ReadDispatchStatus } from './dispatch-status.js';
+import { useDispatchReply, useDispatchStatus, type ReadDispatchStatus } from './dispatch-status.js';
 
 type TailProps = PropsRuntime<'conversation.chat.turnTail'> & PropsLocale<'workbench'>;
 type LiveProps = PropsRuntime<'conversation.chat.node', typeof dispatchCue> & PropsLocale<'workbench'>;
@@ -21,23 +21,29 @@ function DispatchedRow({ entry, useSessions, useWorkspaces, useSessionAccess, op
   const session = useSessions(state => state.ids.includes(id) ? state.byId[id] : undefined);
   const archived = useWorkspaces(state => state.archivedSessionIds.includes(id));
   const canRead = useSessionAccess(id, 'session/projections');
+  const canReadReply = useSessionAccess(id, 'session/events');
   const canOpen = useSessionAccess(id, 'session/follow');
   const known = session !== undefined && !archived && session.origin !== 'subagent';
   const available = known && canOpen;
-  const status = useDispatchStatus(readStatus, known && canRead, entry);
+  const { phase, replySeq, generation } = useDispatchStatus(readStatus, known && canRead, entry);
+  const preview = useDispatchReply(readStatus.readReply, id,
+    available && canReadReply && phase === 'completed' ? replySeq : undefined, generation);
   const [openFailed, setOpenFailed] = useState(false);
   const title = session?.displayTitle || entry.title || t('dispatchedChatUntitled');
-  const label = archived ? t('dispatchedChatArchived') : !available ? t('dispatchedChatUnavailable') : t(status);
+  const label = archived ? t('dispatchedChatArchived') : !available ? t('dispatchedChatUnavailable') : t(`dispatchStatus_${phase}`);
   return <li>
     <button className="wb-dispatched-row" type="button" data-dispatched-session={id}
-      data-dispatch-status={available ? status.replace('dispatchStatus_', '') : 'unavailable'}
+      data-dispatch-status={available ? phase : 'unavailable'}
       disabled={!available} title={title} onClick={() => {
         setOpenFailed(false);
         try { openSession(id); } catch { setOpenFailed(true); }
       }}>
-      <Glyph icon="new" />
-      <span className="wb-dispatched-title">{title}</span>
-      <span className="wb-dispatched-status" aria-live="polite">{label}</span>
+      <span className="wb-dispatched-icon"><Glyph icon="conversation" /></span>
+      <span className="wb-dispatched-copy">
+        <span className="wb-dispatched-title">{title}</span>
+        <span className="wb-dispatched-status" aria-live="polite"
+          aria-label={preview ? `${label} · ${preview}` : undefined}>{preview ?? label}</span>
+      </span>
     </button>
     {openFailed && <small role="status">{t('dispatchedChatUnavailable')}</small>}
   </li>;

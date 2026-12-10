@@ -14,7 +14,7 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 export type Icon = 'folderAdd' | 'circleAdd' | 'project' | 'projectOpen' | 'section' | 'add' | 'new' | 'pin' | 'pinOutline' | 'pinSolid' | 'more' | 'edit' | 'list' | 'archive' | 'unarchive' | 'close' | 'search'
-  | 'rename' | 'read' | 'unread' | 'fork' | 'share' | 'copy' | 'newWindow' | 'trash' | 'pause' | 'resume' | 'run';
+  | 'rename' | 'read' | 'unread' | 'fork' | 'share' | 'copy' | 'newWindow' | 'trash' | 'pause' | 'resume' | 'run' | 'conversation';
 
 const folderOutline = 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z';
 const strokeWidths: Partial<Record<Icon, number>> = {
@@ -24,6 +24,7 @@ const strokeWidths: Partial<Record<Icon, number>> = {
 
 export function Glyph({ icon }: { icon: Icon }) {
   const paths: Record<Icon, string> = {
+    conversation: 'M8 5h8a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4h-5l-4 3v-3a4 4 0 0 1-3-4V9a4 4 0 0 1 4-4Z',
     edit: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM10 2h4l1 3 3 1 3 1-1 4 1 3-2 3-3 1-2 4h-4l-1-3-3-1-3-1 1-4-1-3 2-3 3-1 2-4Z',
     rename: 'm4 16-1 5 5-1L20 8a2.8 2.8 0 0 0-4-4L4 16Zm10-10 4 4',
     read: 'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Zm10-2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5Z',

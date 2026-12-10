@@ -4,8 +4,10 @@ import { z } from 'zod';
 
 export const dispatchStatusHistoryLimit = 200;
 const phaseSchema = z.enum(['dispatched', 'running', 'completed', 'failed', 'cancelled', 'unknown']);
+const sequence = z.number().int().nonnegative();
 const viewSchema = z.strictObject({
   statuses: z.record(z.string(), phaseSchema),
+  replySeqs: z.record(z.string(), sequence),
   truncated: z.boolean(),
 });
 const claimSchema = z.strictObject({ key: z.string(), entered: z.boolean() });
@@ -13,7 +15,9 @@ const stateSchema = z.strictObject({
   ownStart: z.number().int().nonnegative(),
   nextTurn: z.array(z.string()),
   nextStep: z.array(z.string()),
-  open: z.strictObject({ turn: z.number().int().nonnegative(), claims: z.array(claimSchema) }).nullable(),
+  open: z.strictObject({
+    turn: sequence, step: sequence.nullable(), replySeq: sequence.nullable(), claims: z.array(claimSchema),
+  }).nullable(),
   view: viewSchema,
   settled: z.array(z.string()).max(dispatchStatusHistoryLimit),
 });
@@ -36,21 +40,30 @@ export function dispatchStatusKey(messageId: string): string {
 function track(state: State, keys: readonly string[], status: Status): State {
   if (!keys.length) return state;
   const statuses = { ...state.view.statuses };
-  for (const key of keys) statuses[key] = status;
-  return { ...state, view: { ...state.view, statuses }, settled: state.settled.filter(key => !keys.includes(key)) };
+  const replySeqs = { ...state.view.replySeqs };
+  for (const key of keys) {
+    statuses[key] = status;
+    delete replySeqs[key];
+  }
+  return { ...state, view: { ...state.view, statuses, replySeqs }, settled: state.settled.filter(key => !keys.includes(key)) };
 }
 
-function settle(state: State, results: ReadonlyArray<{ key: string; status: Status }>): State {
+function settle(state: State, results: ReadonlyArray<{ key: string; status: Status }>, replySeq: number | null = null): State {
   if (!results.length) return state;
   const statuses = { ...state.view.statuses };
+  const replySeqs = { ...state.view.replySeqs };
   const settled = [...state.settled];
   for (const { key, status } of results) {
     statuses[key] = status;
+    if (status === 'completed' && replySeq !== null) replySeqs[key] = replySeq;
     settled.push(key);
   }
   const excess = Math.max(0, settled.length - dispatchStatusHistoryLimit);
-  for (const key of settled.splice(0, excess)) delete statuses[key];
-  return { ...state, settled, view: { statuses, truncated: state.view.truncated || excess > 0 } };
+  for (const key of settled.splice(0, excess)) {
+    delete statuses[key];
+    delete replySeqs[key];
+  }
+  return { ...state, settled, view: { statuses, replySeqs, truncated: state.view.truncated || excess > 0 } };
 }
 
 function settlement(reason: string, entered: boolean): Status {
@@ -69,17 +82,20 @@ function settlement(reason: string, entered: boolean): Status {
 /** Follow only the receipt's exact input identity across the driver's durable inbox and turn events. */
 export const dispatchStatusProjection = {
   key: 'workbenchDispatchStatus',
-  stateVersion: 1,
+  stateVersion: 2,
   stateSchema,
   init: (_header, inheritedEventCount) => ({
     ownStart: Number(inheritedEventCount), nextTurn: [], nextStep: [], open: null,
-    view: { statuses: {}, truncated: false }, settled: [],
+    view: { statuses: {}, replySeqs: {}, truncated: false }, settled: [],
   }),
   apply(state, event) {
     const owned = event.seq >= state.ownStart;
     switch (event.type) {
       case 'turn/start':
-        return owned ? { ...state, open: { turn: event.data.turn, claims: [] } } : state;
+        return owned ? { ...state, open: { turn: event.data.turn, step: null, replySeq: null, claims: [] } } : state;
+      case 'step/start':
+        return owned && state.open?.turn === event.data.turn
+          ? { ...state, open: { ...state.open, step: event.data.step, replySeq: null } } : state;
       case 'agent/inbox/spliced': {
         const { target, start, removedCount = 0, inserted, outcome } = event.data;
         const lane = target === 'next-turn' ? 'nextTurn' : 'nextStep';
@@ -111,11 +127,20 @@ export const dispatchStatusProjection = {
             ? { ...claim, entered: true } : claim) } }
           : state;
       }
+      case 'assistant/message': {
+        const { open } = state;
+        if (!owned || !open?.claims.some(claim => claim.entered) || event.surfaceOp !== 'append'
+          || open.turn !== event.data.turn || open.step !== event.data.step) return state;
+        const { content } = event.data.message;
+        const hasReply = !event.data.interrupted && !content.some(block => block.type === 'tool-call')
+          && content.some(block => block.type === 'text' && block.text.trim() !== '');
+        return { ...state, open: { ...open, replySeq: hasReply ? event.seq : null } };
+      }
       case 'turn/end':
         if (!owned || state.open?.turn !== event.data.turn) return state;
         return settle({ ...state, open: null }, state.open.claims.map(({ key, entered }) => ({
           key, status: settlement(event.data.reason.kind, entered),
-        })));
+        })), state.open.replySeq);
       default:
         return state;
     }

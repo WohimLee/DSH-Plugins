@@ -94,6 +94,7 @@ export async function checkWindowDrag(page) {
     await navigate(endpoints[0][1], endpoints[0][2]);
     const closeSidebar = frame.locator('[data-slot="sidebar"] [data-sidebar-toggle]:visible');
     const openSidebar = frame.locator('[data-shell-leading]:visible [data-sidebar-opener]');
+    const homeTitleDrag = frame.locator('[data-workbench-home-title-drag]');
     const divider = frame.locator(':scope > [data-side="sidebar"]:visible');
     const left = () => divider.evaluate(node => node.getBoundingClientRect().x);
     const settleTracks = () => frame.and(page.locator('[data-animating]')).waitFor({ state: 'detached' });
@@ -102,12 +103,29 @@ export async function checkWindowDrag(page) {
     await noDrag(closeSidebar, 'expanded sidebar toggle');
     await closeSidebar.click();
     await openSidebar.waitFor();
+    await homeTitleDrag.waitFor({ state: 'hidden' });
     await noDrag(frame.locator('[data-shell-leading]:visible'), 'collapsed sidebar controls');
     await enabled('collapsed Home sidebar');
     await openSidebar.click();
     await closeSidebar.waitFor();
     await settleTracks();
     assert.equal(await left(), leftBefore, 'reopening the sidebar restores its initial width');
+
+    await homeTitleDrag.waitFor();
+    await page.mouse.move(480, 110);
+    for (const scale of [1, 0.7, 1.1]) {
+      await page.evaluate(scale => document.documentElement.style.setProperty('--dsh-workbench-zoom', String(scale)), scale);
+      const region = await homeTitleDrag.evaluate(element => getComputedStyle(element).getPropertyValue('-webkit-app-region'));
+      const band = await homeTitleDrag.boundingBox();
+      const toggle = await closeSidebar.boundingBox();
+      assert.equal(region, 'drag', 'the middle of the Home title strip owns an explicit native drag region');
+      assert.ok(band && toggle && band.x >= 74 && band.x + band.width < toggle.x,
+        `the Home drag strip stays between window controls and the sidebar toggle at ${scale * 100}%`);
+      assert.ok(Math.abs(band.y) < 1 && band.height >= 47 * scale,
+        `the whole title strip is covered through its lower edge at ${scale * 100}%`);
+      assert.equal(await homeTitleDrag.getAttribute('data-window-drag'), '', 'the host can track this element when its geometry changes');
+    }
+    await page.evaluate(() => document.documentElement.style.removeProperty('--dsh-workbench-zoom'));
 
     await noDrag(divider, 'sidebar divider');
     const width = (await divider.boundingBox()).width;
@@ -132,6 +150,7 @@ export async function checkWindowDrag(page) {
 
     await page.evaluate(() => { document.documentElement.dataset.fullscreen = ''; });
     await disabled('fullscreen Home');
+    await homeTitleDrag.waitFor({ state: 'hidden' });
     await page.evaluate(() => { delete document.documentElement.dataset.fullscreen; });
     await enabled('restored Home');
 
