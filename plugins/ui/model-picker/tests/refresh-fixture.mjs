@@ -19,7 +19,7 @@ export function refreshFixture(require) {
   window.__refreshFixtureStage = 'factory';
   return { inject: ['remote', 'slots'], apply(ctx) {
     window.__refreshFixtureStage = 'apply';
-    const binding = ctx.inject(['remote.session', 'remote.dshModelPickerUsage', 'remote.account'], ctx => {
+    const binding = ctx.inject(['remote.models', 'remote.dshModelPickerUsage', 'remote.account'], ctx => {
       window.__refreshFixtureStage = 'injected';
       let deferred = false, tag = 'initial', serial = 0, cardPhase = 'unsupported';
       const pending = [], events = [], listeners = new Set(), restores = [];
@@ -39,7 +39,7 @@ export function refreshFixture(require) {
           value: (...args) => call(key, args, result) });
         restores.push(() => old ? Object.defineProperty(object, method, old) : delete object[method]);
       };
-      replace(ctx.remote.session, 'modelCatalog', 'catalog');
+      replace(ctx.remote.models, 'catalog', 'catalog');
       for (const [method, key] of [['codexConnection', 'connection'], ['codexDesktop', 'desktop'],
         ['codexApi', 'api'], ['deepSeekApi', 'deepseek']]) replace(ctx.remote.dshModelPickerUsage, method, key);
       replace(ctx.remote.account, 'getState', 'account');

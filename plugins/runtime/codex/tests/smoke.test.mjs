@@ -405,7 +405,7 @@ test('image declarations survive discovery, native attachment conversion and cap
   const data = new Uint8Array([255, 0, 34]);
   let reads = 0, wire;
   const attachments = { async readImageRequest(actual, target, signal) {
-    assert.deepEqual(actual, ref); assert.deepEqual(target, { width: 3, height: 4, maxBytes: 3 });
+    assert.deepEqual(actual, ref); assert.deepEqual(target, { width: 3, height: 4, maxImageBytes: 3, imageTargetBytes: 3 });
     assert.ok(signal instanceof AbortSignal); reads++;
     return { ...ref, data };
   } };

@@ -25,7 +25,7 @@ const a = 'codex-account-fixture-a', b = 'codex-account-fixture-b';
 await mkdir(artifacts, { recursive: true });
 const results = { hostVersion: '', conditions: 'real DSH main slot; synthetic isolated HOME; deferred Client remote boundaries', runs: [] };
 results.hostVersion = (await exec(process.execPath, [cli, '--version'])).stdout.trim();
-assert.equal(results.hostVersion, '0.2.2-rc.5');
+assert.equal(results.hostVersion, '0.3.0-rc.1');
 
 async function run(label, tarball) {
   const temp = await mkdtemp(join(tmpdir(), 'dsh-refresh-host-'));

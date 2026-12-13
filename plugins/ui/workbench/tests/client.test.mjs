@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots';
+import { SlotCore } from './helpers/slot-core.mjs';
 import { panelSource } from '../lib/client/integration/panels.js';
 import { installAppearance } from '../lib/client/appearance/install.js';
 import { ActivityBar } from '../lib/client/navigation/ActivityBar.js';

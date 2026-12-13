@@ -72,7 +72,7 @@ export function ModelManagement({ ctx, t, renderSlot, language, cache }: Props) 
   const heading = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef(false);
-  const pendingCatalog = useRef<string>();
+  const pendingCatalog = useRef<string>(undefined);
   const setupStarted = useRef(false);
   const load = useMemo(() => new AbortController(), [ctx, refresh, hostRevision]);
   const loadRef = useRef(load);
@@ -169,7 +169,7 @@ export function ModelManagement({ ctx, t, renderSlot, language, cache }: Props) 
       if (load.signal.aborted) return;
       if (catalogPending) { catalogDirty = true; return; }
       catalogPending = true;
-      void task('catalog', () => ctx.remote.session.modelCatalog(), result => {
+      void task('catalog', () => ctx.remote.models.catalog(), result => {
         if (!result.ok) { patch({ catalogError: true }); return 'error'; }
         patch({ groups: groupProviders(result.value.groups.filter(group => group.models.length > 0)),
           failures: result.value.failures, catalogError: false });

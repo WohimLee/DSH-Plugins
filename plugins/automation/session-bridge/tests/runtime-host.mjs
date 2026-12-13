@@ -33,7 +33,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 const load = name => import(pathToFileURL(host.resolve(`@deepseek-ai/${name}`)).href);
 const { Context } = await load('cordis');
 const { LlmRuntime, LlmAdapter, createUserMessage } = await load('dsh-llm');
-const { NativeToolExecutor } = await load('dsh-tool-executor-native');
+const { NativeToolRegistry } = await load('dsh-tool-registry-native');
 const Plugin = await import(new URL('index.js', pluginURL));
 const defaultPreset = 'bridge-default', selectedPreset = 'bridge-selected';
 const presetPersona = 'BRIDGE_NON_DEFAULT_PRESET_PERSONA';
@@ -42,8 +42,8 @@ const services = [
   // Official in-memory Loader; absolute module URLs resolved from the target CLI
   // avoid writing resolution helpers into that CLI or assembling a whole profile.
   ['cordis-plugin-loader'],
-  ['dsh-session'], ['dsh-session-projection'], ['dsh-system-prompt'], ['dsh-tools'],
-  ['dsh-tool-executor-native'], ['dsh-agent'], ['dsh-agent-loop'],
+  ['dsh-session-store'], ['dsh-session-data-persisted'], ['dsh-session-projection'], ['dsh-system-prompt'], ['dsh-tools'],
+  ['dsh-tool-registry-native'], ['dsh-agent'], ['dsh-agent-loop'],
   ['dsh-session-persistence-jsonl', { root: join(home, 'sessions'), compression: 'none' }],
   ['dsh-session-query-sqlite', { path: ':memory:', openAt: 'never' }],
   ['dsh-storage'], ['dsh-storage-json', { root: join(home, 'storages') }],
@@ -58,7 +58,7 @@ const services = [
   ['dsh-sandbox-local'], ['dsh-subprocess-local'], ['dsh-bash-sandbox', { cwd: home }],
   ['dsh-user-approval', { policy: 'never' }], ['dsh-permission-presets'],
   ['dsh-session-title', { fallbackMaxWords: 12, fallbackMaxBytes: 96, maxTitleBytes: 480 }],
-  ['dsh-api-session-controller', { nativeOpen: false }],
+  ['dsh-api-session-controller'],
   ['dsh-subagent'], ['dsh-subagent-spawn-in-process', { providerName: 'spawn' }],
   ['dsh-subagent-fork-in-process', { providerName: 'fork' }],
   ['dsh-tool-subagent', { provider: 'spawn', toolName: 'subagent' }],
@@ -165,17 +165,17 @@ async function checkCollaborationDescriptions(cwd) {
       const variants = [];
       for (const variant of ['control', 'candidate']) {
         const { agent } = await create(`collaboration-${group}-${name}-${variant}`, cwd);
-        const native = new NativeToolExecutor(agent.ctx);
         const overrides = variant === 'candidate' ? { ...fixedDescriptions, ...descriptions } : fixedDescriptions;
-        agent.ctx.tools.setExecutor({
-          describe(definitions) {
-            const selected = definitions.map(definition => Object.hasOwn(overrides, definition.name)
-              ? { ...definition, description: overrides[definition.name] }
-              : definition);
-            return native.describe(selected);
-          },
-          execute(batch) { return native.execute(batch); },
-        });
+        class DescriptionRegistry extends NativeToolRegistry {
+          get(name, scope) {
+            const tool = super.get(name, scope);
+            return tool && Object.hasOwn(overrides, name) ? { ...tool, description: overrides[name] } : tool;
+          }
+          getAll(scope) {
+            return super.getAll(scope).map(tool => this.get(tool.name, scope));
+          }
+        }
+        agent.ctx.tools.setRoot(new DescriptionRegistry());
         if (variant === 'candidate' && guidance) {
           agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
             const assembled = await next();
@@ -665,7 +665,7 @@ try {
     const resumed = ctx.agents.get(coldId); assert.ok(resumed);
     await resumed.whenIdle(); assertScoped(resumed);
     assert.equal(coldSend.placement, 'wakeup'); assert.equal(coldSend.persistence, 'flushed');
-    assert.equal(resumed.session.header.cwd, rootB);
+    assert.equal(resumed.session.header.cwd, workspaceRoot);
     assert.ok(resumed.session.snapshotEvents().some(event => event.type === 'user/message' && text(event.data) === coldBody));
     assert.ok(requests.filter(request => request.sessionId === coldId).some(request => request.messages.some(message => text(message).includes(coldBody))));
     assert.equal(relays(resumed).length, 1);

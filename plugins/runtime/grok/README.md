@@ -1,6 +1,6 @@
 # dsh-grok
 
-使用 xAI API Key 将 Grok 语言模型接入 DSH。需要 DSH `0.2.2-rc.5`。
+使用 xAI API Key 将 Grok 语言模型接入 DSH。需要 DSH `0.3.0-rc.1`。
 
 ## DSH 原生行为与接入方式
 

@@ -22,7 +22,7 @@ function ForegroundRead({ sessionId, useSession, useChat, usePanelInfo, tree, bi
     return turn?.end?.seq ?? turn?.start?.seq ?? -1;
   });
   const marker = useRef<HTMLSpanElement>(null);
-  const updateTimeline = useRef<(seq: number) => void>();
+  const updateTimeline = useRef<(seq: number) => void>(undefined);
 
   useLayoutEffect(() => {
     const anchor = marker.current;

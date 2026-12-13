@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Context } from '@deepseek-ai/cordis';
-import SessionStore from '@deepseek-ai/dsh-session';
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection';
+import { createProjectionSession } from './helpers/projection-session.mjs';
 import {
   dispatchStatusHistoryLimit, dispatchStatusKey, dispatchStatusProjection as projection,
 } from '../lib/dispatch-status-projection.js';
@@ -171,12 +170,10 @@ test('only the final readable reply of a completed dispatch contributes a histor
   assert.doesNotMatch(JSON.stringify(f.view), /Actual result|Failed attempt|Later unrelated/);
 });
 
-test('the rc.5 registry emits exact target changes for shared control and releases them on unload', async t => {
+test('the DSH registry emits exact target changes for shared control and releases them on unload', async t => {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(SessionStore);
-  await ctx.plugin(SessionProjectionRegistry);
-  const target = ctx.sessions.create('dispatch-status-target');
+  const target = await createProjectionSession(ctx, 'dispatch-status-target');
   const registration = ctx.plugin({ inject: ['sessionProjections'], async apply(child) {
     await child.sessionProjections.register(projection);
   } });

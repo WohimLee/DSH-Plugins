@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Context } from '@deepseek-ai/cordis';
-import { credentialKey, credentialKeyId, credentialKeyScope } from '@deepseek-ai/dsh-credentials';
+import { credentialKey, credentialKeyId, credentialKeyScope, normalizeApiKey } from '@deepseek-ai/dsh-credentials';
 import type {} from '@deepseek-ai/dsh-fs';
-import { LLM_FAILURE_CODES, LlmError, contentHasImage, normalizeApiKey, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm';
+import { LLM_FAILURE_CODES, LlmError, contentHasImage, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm';
 import type { GenerateOptions, LlmFailure, LlmModelInfo, LlmResolvedModelInfo, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm';
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai';
 import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai';
@@ -255,7 +255,7 @@ export function apply(ctx: Context): void {
       retryPolicy: grokRetryPolicy,
       streamIdleTimeoutMs: 300_000,
       maxRequestImageBytes: 20 * 1024 * 1024, maxRequestImages: 50, imageOffloadCountQuantum: 10,
-      requestImagePixelBudget: 4_194_304, requestImageMaxBytes: 2 * 1024 * 1024,
+      requestImagePixelBudget: 4_194_304, requestImageBudgetCount: 20, maxImageBytes: 2 * 1024 * 1024,
     };
     keys.set(profile, key);
     return { key, models, profile, connection: previous?.key === key ? previous.connection : new AbortController() };

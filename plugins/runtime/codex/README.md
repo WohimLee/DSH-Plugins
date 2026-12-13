@@ -12,7 +12,7 @@
 
 ## 前提与安装
 
-开发基线为 DSH `0.2.2-rc.5`，发布宿主范围以 package.json 的 `engines.dsh` 为准，Node.js >=24.9.0。运行 DSH 的用户需先执行 `codex login`，且 Codex 使用文件存储登录凭据。仅保存在系统钥匙串中的登录暂不支持。
+开发基线为 DSH `0.3.0-rc.1`，发布宿主范围以 package.json 的 `engines.dsh` 为准，Node.js `^24.22.3 || >=26.13.1`。运行 DSH 的用户需先执行 `codex login`，且 Codex 使用文件存储登录凭据。仅保存在系统钥匙串中的登录暂不支持。
 
 在仓库根目录构建安装包：
 
@@ -25,7 +25,7 @@ pnpm --filter dsh-codex pack --pack-destination /tmp
 在目标 DSH 环境运行（替换 tarball 路径）：
 
 ```sh
-dsh plugin --profile web add /tmp/dsh-codex-0.2.0.tgz
+dsh plugin --profile web add /tmp/dsh-codex-0.2.1.tgz
 ```
 
 重启后在模型选择器选择 **Codex** 下的模型。Desktop 应在桌面应用的插件页安装该 tarball；桌面版为插件兼容基线，随实际桌面版升级验证，不通过版本豁免安装。包保持 private，未发布 npm。

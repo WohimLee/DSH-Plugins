@@ -1,5 +1,5 @@
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client';
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client';
 import type { SessionId } from './commands.js';
 
 /** Activity propagates along actual subagent edges, not ordinary created chats. */

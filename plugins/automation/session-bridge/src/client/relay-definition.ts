@@ -1,7 +1,7 @@
 import type { ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types';
-import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface';
+import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/types';
 import { relayMessageText, relaySource, type RelaySource } from '../relay-message.js';
 
 /** Read-only rendering data; raw fields preserve access to the model-visible original. */

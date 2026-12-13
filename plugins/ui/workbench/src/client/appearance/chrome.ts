@@ -153,7 +153,7 @@ ${darwin} > :is([data-side="sidebar"], [data-side="rightbar"]) {
   }
 }
 /* Keep the host's width measurement and preference mounted; remove only the drag targets. */
-html[data-dsh-workbench] [data-slot="main.conversation"] > [data-phase] > [data-conversation-content] > [data-width-handle],
+html[data-dsh-workbench] [data-slot="main.conversation"] > [data-phase] [data-conversation-content]:not([data-conversation-variant="embedded"]) [data-width-handle],
 [data-workbench-sidebar-resize] { display: none; }
 @media (min-width: 824px) {
   ${managed}:not([data-sidebar-drawer], [data-rightbar-fullscreen]) [data-workbench-sidebar-resize] {

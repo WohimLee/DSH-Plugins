@@ -22,7 +22,7 @@ type Props = PropsRuntime<'conversation.chat.node', 'question-reply'> & PropsLoc
 
 export function QuestionReply({ node: { data }, t }: Props) {
   const [copyStatus, setCopyStatus] = useState<'copied' | 'failed'>();
-  const copyTimeout = useRef<ReturnType<typeof setTimeout>>();
+  const copyTimeout = useRef<ReturnType<typeof setTimeout>>(undefined);
   const copyRequest = useRef(0);
   const copyInput = useRef<HTMLTextAreaElement>(null);
   useEffect(() => () => {

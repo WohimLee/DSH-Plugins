@@ -666,14 +666,16 @@ return {inject:['slots','sidebarRightTabs','sessions'],apply(ctx){
         return result;
       };
       const release = ctx.provide('remote.forgePanel', {
-        async diffBases(sessionId, query, signal) {
+        async diffBases(sessionId, head, query, signal) {
+          if (head !== null) throw new Error('Expected current checkout for branch search');
           window.__workbenchProbeForge.baseReads.push({ sessionId, query, aborted: signal.aborted, revision });
           const match = item => item.name.toLowerCase().includes(query.toLowerCase());
           return settleOptions({ automatic: { name: 'origin/workbench-fixture-base', worktree: false },
             remote: [{ ref: 'refs/remotes/origin/main', name: 'origin/main' }].filter(match),
             local: [{ ref: 'refs/heads/main', name: 'main' }].filter(match) });
         },
-        async localCommits(sessionId, base, signal) {
+        async localCommits(sessionId, head, base, signal) {
+          if (head !== null) throw new Error('Expected current checkout for commits');
           window.__workbenchProbeForge.commitReads.push({ sessionId, base, aborted: signal.aborted, revision });
           if (base !== null && !['refs/remotes/origin/main', 'refs/heads/main'].includes(base)) throw new Error('Invalid localCommits base');
           return settleOptions({ headSha, truncated: false, commits: [

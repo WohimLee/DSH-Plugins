@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Context } from '@deepseek-ai/cordis';
-import SessionStore from '@deepseek-ai/dsh-session';
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection';
+import { createProjectionSession } from './helpers/projection-session.mjs';
 import {
   createdChatsProjection as projection, createdChatsLimit, createdCallsLimit, createdResultTextLimit,
 } from '../lib/created-chats-projection.js';
@@ -181,19 +180,17 @@ test('retention and pending work are bounded, with explicit loss rather than a f
   assert.equal(Object.keys(pending.state.pending).length, 0);
 });
 
-test('rc.5 registry exposes exact-session wire changes, excludes summaries and releases the view on unload', async t => {
+test('session projection registry exposes exact-session wire changes, excludes summaries and releases the view on unload', async t => {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(SessionStore);
-  await ctx.plugin(SessionProjectionRegistry);
-  const session = ctx.sessions.create('created-chats-registry');
+  const session = await createProjectionSession(ctx, 'created-chats-registry');
   const registration = ctx.plugin({ inject: ['sessionProjections'], async apply(child) {
     await child.sessionProjections.register(projection);
   } });
   await registration;
   const registry = ctx.sessionProjections;
   assert.equal(registry.summaryKeys().has(key), false, 'creation IDs are not repeated in global list summaries');
-  assert.deepEqual(registry.snapshot(session).values[key], none);
+  assert.deepEqual(registry.getProjections(session).values[key], none);
   const changes = [];
   registry.onChanged((source, changedKey, value) => {
     if (source === session && changedKey === key) changes.push(value);
@@ -203,11 +200,11 @@ test('rc.5 registry exposes exact-session wire changes, excludes summaries and r
   const { seq } = session.append('tool/call', call('registered').data);
   session.append('tool/result', result('registered', output('registered-child')).data,
     { surfaceOp: 'append', sourceEventSeqs: [seq] });
-  assert.deepEqual(registry.snapshot(session).values[key], { ids: ['registered-child'], truncated: false });
+  assert.deepEqual(registry.getProjections(session).values[key], { ids: ['registered-child'], truncated: false });
   assert.ok(changes.some(value => value.ids.includes('registered-child')), 'live committed results update the existing projection feed');
-  const checkpoint = registry.checkpoint(session);
-  assert.deepEqual(checkpoint[key].val.created, { ids: ['registered-child'], truncated: false });
+  const checkpoint = session.readonlyView().getStates([key]);
+  assert.deepEqual(checkpoint.states[key].created, { ids: ['registered-child'], truncated: false });
   await registration.dispose();
   assert.equal(registry.summaryKeys().has(key), false);
-  assert.equal(registry.snapshot(session).values[key], undefined, 'unloading removes the wire capability');
+  assert.equal(registry.getProjections(session).values[key], undefined, 'unloading removes the wire capability');
 });

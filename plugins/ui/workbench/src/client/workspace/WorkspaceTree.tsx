@@ -3,7 +3,7 @@ import { goalMark, runningTaskSessions, taskGoal, type GoalMark } from './task-s
 import { Glyph, type Icon } from './Glyph.js';
 import { ActivityList } from './ActivityList.js';
 import { tailDescription, SessionTail, visiblePendingKind } from './SessionTail.js';
-import type { SessionStatus } from '@deepseek-ai/dsh-client-ui-session/client';
+import type { SessionStatus } from '@deepseek-ai/dsh-client-ui-session-status/client';
 import { ArchivedSection } from './ArchivedSection.js';
 import { ProjectDialog } from './ProjectDialog.js';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';

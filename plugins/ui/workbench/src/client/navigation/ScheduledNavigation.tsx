@@ -82,7 +82,7 @@ export function ScheduledNavigation({ useScheduledTasks, useRemoteAccess, native
   const search = t('scheduledSearch');
   const tasks = useScheduledTasks(snapshot => snapshot);
   const navigation = useRef<HTMLElement>(null);
-  const cancel = useRef<() => void>();
+  const cancel = useRef<() => void>(undefined);
   const [selected, setSelected] = useState<string>();
   const [menu, setMenu] = useState<TaskMenu>();
   const [confirmation, setConfirmation] = useState<ScheduledTask>();

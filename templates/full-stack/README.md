@@ -16,4 +16,4 @@ pnpm pack --pack-destination <临时目录>
 
 源码构建使用本包 devDependencies；tarball 安装不需要源码构建。测试安装须使用隔离 DSH_HOME；Web 通过 dsh plugin --profile web add 安装，Desktop 通过应用插件管理器安装。
 
-DSH 基线 0.2.2-rc.5；Web/Desktop 支持状态以 plugin.meta.json 的验证证据为准，目前未验证。当前包 private=true，发布前确定许可证与包名归属。
+DSH 基线 0.3.0-rc.1；Web/Desktop 支持状态以 plugin.meta.json 的验证证据为准，目前未验证。当前包 private=true，发布前确定许可证与包名归属。

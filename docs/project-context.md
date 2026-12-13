@@ -5,8 +5,8 @@ DSH-Plugins 是维护 DeepSeek Harness 扩展插件的多包仓库，面向插�
 ## 已确认事实
 
 - 初始化前仅有 README 和 main 分支；当时尚无业务插件、历史发布或既有测试约定。
-- 技术栈：Node.js >=24.9.0、pnpm 11.7.0、TypeScript、ESM；界面示例使用 React 18。
-- 根依赖和四类脚手架的开发基线为 0.2.2-rc.5。Desktop 更新后用现有插件产物验证兼容性，开发基线单独迁移。
+- 技术栈：Node.js `^24.22.3 || >=26.13.1`、pnpm 11.7.0、TypeScript、ESM；界面使用宿主 React 19.3.1。
+- 根依赖和四类脚手架的开发基线为 0.3.0-rc.1。Desktop 更新后用现有插件产物验证兼容性，开发基线单独迁移。
 - dsh-codex 0.1.3、dsh-workbench 0.4.1 和 dsh-agent-sync 0.1.1 曾用同一组 tarball 在 rc.4 和 rc.5 隔离 Web 验证。rc.4 安装的插件可直接在 rc.5 启动。2026-11-19 在本机 rc.5 同名更新前两个插件并复验桌面加载。
 - 插件位于 plugins/<category>/<slug>，共享包按需进入 packages；templates 不属于 workspace。
 - 自动检查使用工作区和隔离测试目录。实现交付使用 [`pnpm deliver`](development.md#自动交付) 记录合并、构建、推送、安装、启用和真实入口验收，完成后留下可查阅的交付凭证。

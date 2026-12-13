@@ -4,7 +4,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
 
 export const compactChangesKind = 'dsh-workbench:compact-changes';
 
-// Browser-safe structural subset of the public rc.5 Forge remote/types export.
+// Browser-safe structural subset of the public Forge remote/types export.
 // Forge remains optional; do not import its private client renderer or storage.
 export interface CompactHunk {
   readonly oldStart: number; readonly oldLines: number; readonly newStart: number; readonly newLines: number;
@@ -56,8 +56,8 @@ type CompactRemoteResult<T> = Extract<RemoteResult<T>, { ok: true }> | { ok: fal
 export interface CompactForgePanel {
   follow(sessionId: string, signal: AbortSignal): AsyncIterable<CompactPanelFrame> & { dispose(): void };
   localDiff(sessionId: string, scope: CompactScope, signal: AbortSignal): Promise<CompactRemoteResult<CompactDiff>>;
-  diffBases(sessionId: string, query: string, signal: AbortSignal): Promise<RemoteResult<CompactBases>>;
-  localCommits(sessionId: string, base: string | null, signal: AbortSignal): Promise<RemoteResult<CompactCommits>>;
+  diffBases(sessionId: string, head: string | null, query: string, signal: AbortSignal): Promise<RemoteResult<CompactBases>>;
+  localCommits(sessionId: string, head: string | null, base: string | null, signal: AbortSignal): Promise<RemoteResult<CompactCommits>>;
   refresh(sessionId: string, signal: AbortSignal): Promise<CompactRemoteResult<void>>;
 }
 export interface CompactForgeConnection { readonly panel: CompactForgePanel }

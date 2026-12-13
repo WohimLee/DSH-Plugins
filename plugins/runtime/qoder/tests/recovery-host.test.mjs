@@ -8,8 +8,8 @@ import { QoderAdapter } from '../lib/index.js';
 
 // Exercise the pinned CLI's public runtime modules without installing a bundle.
 const host = createRequire(import.meta.resolve('@deepseek-ai/dsh/package.json'));
-const [AgentLoop, AgentRegistry, SessionStore, SessionProjectionRegistry, SystemPrompt, Tools, NativeToolExecutor, LlmRetry] =
-  await Promise.all(['agent-loop', 'agent', 'session', 'session-projection', 'system-prompt', 'tools', 'tool-executor-native', 'llm-retry']
+const [AgentLoop, AgentRegistry, SessionStore, SessionData, SessionProjectionRegistry, SystemPrompt, Tools, NativeRegistry, LlmRetry] =
+  await Promise.all(['agent-loop', 'agent', 'session-store', 'session-data-persisted', 'session-projection', 'system-prompt', 'tools', 'tool-registry-native', 'llm-retry']
     .map(name => import(pathToFileURL(host.resolve(`@deepseek-ai/dsh-${name}`)).href)));
 
 const callId = 'call-original';
@@ -29,8 +29,8 @@ const partial = { type: 'stream_event', event: { type: 'content_block_delta', in
 async function run(t, replies, { cancel = false } = {}) {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  for (const plugin of [LlmRuntime, SessionStore.default, SessionProjectionRegistry.default,
-    SystemPrompt.default, Tools.default, NativeToolExecutor, AgentRegistry.default, LlmRetry, AgentLoop.default]) {
+  for (const plugin of [LlmRuntime, SessionStore.default, SessionData.default, SessionProjectionRegistry.default,
+    SystemPrompt.default, Tools.default, NativeRegistry, AgentRegistry.default, LlmRetry, AgentLoop.default]) {
     await ctx.plugin(plugin);
   }
   const executions = [];
@@ -82,7 +82,7 @@ async function run(t, replies, { cancel = false } = {}) {
 const toolTurn = [proposedTool(callId), result({ stop_reason: 'tool_use' })];
 const transientFailure = [partial, proposedTool(stagedId), failed('503')];
 
-test('rc.5 retries the failed step, not the completed tool; discards failed output and staged tools', { timeout: 5000 }, async t => {
+test('DSH retries the failed step, not the completed tool; discards failed output and staged tools', { timeout: 5000 }, async t => {
   const { inputs, events, history, end } = await run(t, [toolTurn, transientFailure, [result({ result: 'recovered' })]]);
   assert.equal(inputs.length, 3);
   assert.deepEqual(inputs[1], inputs[2]);
@@ -95,7 +95,7 @@ test('rc.5 retries the failed step, not the completed tool; discards failed outp
   assert.deepEqual(history.at(-1).content, [{ type: 'text', text: 'recovered' }]);
 });
 
-test('rc.5 does not replay Qoder after the host retry budget is exhausted', { timeout: 5000 }, async t => {
+test('DSH does not replay Qoder after the host retry budget is exhausted', { timeout: 5000 }, async t => {
   const { inputs, events, end } = await run(t, [toolTurn, transientFailure, transientFailure]);
   assert.equal(inputs.length, 3);
   assert.equal(events.filter(event => event.type === 'llm/retry-started').length, 1);
@@ -103,7 +103,7 @@ test('rc.5 does not replay Qoder after the host retry budget is exhausted', { ti
   assert.equal(end.error.code, 'SERVER');
 });
 
-test('rc.5 starts no new Qoder request if cancelled during backoff', { timeout: 5000 }, async t => {
+test('DSH starts no new Qoder request if cancelled during backoff', { timeout: 5000 }, async t => {
   const { inputs, events, end } = await run(t, [toolTurn, transientFailure], { cancel: true });
   assert.equal(inputs.length, 2);
   assert.equal(events.filter(event => event.type === 'llm/retry').length, 1);
@@ -116,7 +116,7 @@ for (const [frame, expected] of [
   [failed(429, 'quota exhausted'), 'QUOTA'],
   [failed(503, 'Model queue recovery attempts exceeded'), 'QODER_MODEL_QUEUE_EXHAUSTED'],
 ]) {
-  test(`rc.5 stops without retrying ${expected}`, { timeout: 5000 }, async t => {
+  test(`DSH stops without retrying ${expected}`, { timeout: 5000 }, async t => {
     const { inputs, events, end } = await run(t, [toolTurn, [frame]]);
     assert.equal(inputs.length, 2);
     assert.equal(events.some(event => event.type === 'llm/retry'), false);

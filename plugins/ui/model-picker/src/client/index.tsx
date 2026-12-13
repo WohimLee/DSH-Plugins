@@ -55,7 +55,7 @@ export const inject = ['slots', 'locale', 'modelDirectories', 'sessions', 'remot
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const unmount = await ctx.remote.$mount(contribution);
   try {
-    const binding = ctx.inject(['remote.dshModelPickerUsage', 'remote.session'], register);
+    const binding = ctx.inject(['remote.dshModelPickerUsage', 'remote.models'], register);
     return async () => { try { await binding.dispose(); } finally { await unmount(); } };
   } catch (error) {
     await unmount();
@@ -104,7 +104,7 @@ function ModelsOption({ directory, ctx, t, ...props }: OptionsProps) {
   const element = useRef<HTMLButtonElement>(null);
   const effort = useRef<HTMLButtonElement | null>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const { current, groups } = useSyncExternalStore(directory.store.subscribe, directory.store.getSnapshot);
   const model = groups.find(group => group.id === current?.provider)?.models.find(model => model.id === current?.model);
   const reasoning = model?.reasoning;
@@ -125,7 +125,7 @@ function ModelsOption({ directory, ctx, t, ...props }: OptionsProps) {
   }, [cancelClose]);
 
   useLayoutEffect(() => {
-    // The rc.5 options slot follows the stock model/effort rows. Preserve the
+    // The options slot follows the stock model/effort rows. Preserve the
     // native Effort click/keyboard path and only add a mouse hover affordance.
     const nativeRow = element.current?.closest('[role="menu"]')?.querySelector<HTMLButtonElement>(
       ':scope > button[role="menuitem"]:has([data-provider-id][data-model-id])',
@@ -289,7 +289,7 @@ function placeModelsPanel(panel: HTMLElement, menu: DOMRect, preferredWidth: num
 }
 
 const pickerStyles = `
-[data-dsh-model-picker-hidden] { display: none; }
+[data-model-menu] > button[data-dsh-model-picker-hidden] { display: none; }
 @media (min-width: 390px) and (pointer: fine) {
   [role="menu"]:has(.dsh-model-picker-flyout) { overflow: visible; }
   .dsh-model-picker-flyout {

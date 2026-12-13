@@ -113,10 +113,10 @@ function Comparison({ connection, sessionId, scope, setScope, visible, checkoutK
     setBases(undefined); setCommits(undefined); setFailed(false);
     if (!visible || !connection || scope.kind !== 'branch') return;
     const request = new AbortController();
-    void connection.panel.diffBases(sessionId, query, request.signal).then(result => {
+    void connection.panel.diffBases(sessionId, null, query, request.signal).then(result => {
       if (!request.signal.aborted) { if (result.ok) setBases(result.value); else setFailed(true); }
     }, () => { if (!request.signal.aborted) setFailed(true); });
-    void connection.panel.localCommits(sessionId, base, request.signal).then(result => {
+    void connection.panel.localCommits(sessionId, null, base, request.signal).then(result => {
       if (!request.signal.aborted) { if (result.ok) setCommits(result.value); else setFailed(true); }
     }, () => { if (!request.signal.aborted) setFailed(true); });
     return () => request.abort();
@@ -216,7 +216,7 @@ export function CompactChangesTab({ sessionId, useTabInfo, useCompactForge, useN
   const [options, setOptions] = useState<ViewOptions>({ split: false, wrap: false, filter: '', selected: '' });
   const [filterOpen, setFilterOpen] = useState(false);
   const [loaded, setLoaded] = useState<{ sessionId: SessionId; scopeKey: string; connection: CompactForgeConnection; snapshot: CompactSnapshot }>();
-  const checkout = useRef<{ root: string; branch?: string | null; commit?: string | null }>();
+  const checkout = useRef<{ root: string; branch?: string | null; commit?: string | null }>(undefined);
   const refresh = () => { pendingRefresh.current = true; setRevision(value => value + 1); };
   useEffect(() => tab.actions.bindCommands({ refresh }), [tab.actions]);
   useEffect(() => {

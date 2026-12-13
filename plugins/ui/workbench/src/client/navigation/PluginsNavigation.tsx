@@ -29,7 +29,7 @@ export function PluginsNavigation({ label, openList, t }: Props) {
   const [searchSite, setSearchSite] = useState<HTMLDivElement>();
   const [empty, setEmpty] = useState(false);
   const criteria = useRef({ group: selected, query });
-  const syncFilters = useRef<() => void>();
+  const syncFilters = useRef<() => void>(undefined);
   const pendingScroll = useRef(false);
 
   useLayoutEffect(() => {

@@ -36,7 +36,7 @@ import { createSidebarNotice } from './workspace/SidebarNotice.js';
 import { createTreeStore } from './workspace/store.js';
 import { createViewToggle, registerWorkspaceView } from './workspace/view.js';
 
-export const inject = ['slots', 'layout', 'uiSession', 'uiWorkspace', 'uiConversation', 'locale', 'remoteAccess', 'sessions', 'workspaces', 'sidebarRight', 'sidebarRightTabs', 'remote', 'remote.workspace', 'remote.workspaceFiles', 'remote.session', 'remote.directoryPicker'];
+export const inject = ['slots', 'layout', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace', 'uiConversation', 'locale', 'remoteAccess', 'sessions', 'workspaces', 'sidebarRight', 'sidebarRightTabs', 'remote', 'remote.workspace', 'remote.workspaceFiles', 'remote.desktopFiles', 'remote.session', 'remote.directoryPicker'];
 
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const unmount = await ctx.remote.$mount(contribution);

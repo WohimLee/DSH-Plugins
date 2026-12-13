@@ -11,7 +11,7 @@
 
 ## 安装和使用
 
-需要 DSH `0.2.2-rc.5`、Node.js >=24.9.0，以及运行 DSH 的机器上的 Qoder CLI。SDK 固定为 `1.0.59`，搭配的原生 Qoder CLI 版本为 `1.1.83`。
+需要 DSH `0.3.0-rc.1`、Node.js `^24.22.3 || >=26.13.1`，以及运行 DSH 的机器上的 Qoder CLI。SDK 固定为 `1.0.59`，搭配的原生 Qoder CLI 版本为 `1.1.83`。
 
 按 [Qoder CLI 安装指南](https://docs.qoder.com/cli/installation) 安装 CLI 后，在 **模型管理 → Qoder → 设置 Qoder** 或 **设置 → Qoder** 点击「连接 Qoder」，再点「前往 Qoder 授权」。在浏览器选定账号并确认后，插件自动刷新模型目录。等待期间可以取消，链接过期后可重新连接。浏览器授权由官方 CLI 管理。已配置默认 PAT 的用户继续使用宿主凭据引用 `QODER_PERSONAL_ACCESS_TOKEN`。
 
@@ -26,7 +26,7 @@ pnpm --filter dsh-qoder pack --pack-destination /tmp
 Web 使用对应版本的 DSH CLI 安装。安装参数 `--ignore-scripts` 跳过 SDK 自带的运行时下载脚本，插件使用已安装的 Qoder CLI。
 
 ```sh
-dsh plugin --profile web add /tmp/dsh-qoder-0.1.14.tgz --ignore-scripts
+dsh plugin --profile web add /tmp/dsh-qoder-0.1.16.tgz --ignore-scripts
 ```
 
 Desktop 可以用桌面自带的 DSH CLI 把 `--profile web` 改为 `--profile desktop`。若从 Desktop 插件页安装，在该 profile 的 `pnpm-workspace.yaml` 现有 `allowBuilds` 下添加 `'@qoder-ai/qoder-agent-sdk': false`，即可跳过该 SDK 的下载脚本。重启宿主后，打开 **设置 → Qoder** 查看账号状态。

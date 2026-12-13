@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Context } from '@deepseek-ai/cordis';
-import SessionStore, { SessionLogOffset } from '@deepseek-ai/dsh-session';
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection';
+import { createProjectionSession } from './helpers/projection-session.mjs';
 import { notificationProjection as projection } from '../lib/notification-projection.js';
 
 const key = 'workbenchNotifications';
@@ -162,12 +161,10 @@ test('goal advances only at a durable complete mutation and does not regress on 
   assert.deepEqual(f.summary, { ...none, goal: later, goalAt: 0 });
 });
 
-test('rc.5 registry registers lazily, restores checkpoints, and unloads with the plugin fiber', async t => {
+test('session projection registry registers lazily, restores checkpoints, and unloads with the plugin fiber', async t => {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(SessionStore);
-  await ctx.plugin(SessionProjectionRegistry);
-  const session = ctx.sessions.create('notification-fixture');
+  const session = await createProjectionSession(ctx, 'notification-fixture');
   session.append('turn/start', { turn: 1 });
   let initializations = 0;
   const plugin = ctx.plugin({
@@ -187,9 +184,9 @@ test('rc.5 registry registers lazily, restores checkpoints, and unloads with the
   registry.onEventChanged((source, values, seq) => {
     if (source === session) changes.push({ values, seq });
   });
-  assert.deepEqual(registry.snapshot(session, registry.summaryKeys()).values, { [key]: none });
+  assert.deepEqual(registry.getProjections(session, registry.summaryKeys()).values, { [key]: none });
   const { seq: bootstrap } = session.append('step/start', { turn: 1, step: 1 });
-  // A snapshot does not seed rc.5's live-drive reference cache. The first observed
+  // A snapshot does not seed DSH's live-drive reference cache. The first observed
   // state transition announces the current wire value, even though it did not advance.
   assert.deepEqual(changes.splice(0), [{ seq: bootstrap, values: [{ key, val: none }] }]);
   session.append('assistant/message', assistant(1, 1, [text('Private reply')]), append);
@@ -197,9 +194,9 @@ test('rc.5 registry registers lazily, restores checkpoints, and unloads with the
   session.append('goal/change', goalChange('create', 'active'));
   assert.deepEqual(changes, []);
 
-  const checkpoint = JSON.parse(JSON.stringify(registry.checkpoint(session)));
-  assert.deepEqual(registry.viewCheckpoint({}, registry.summaryKeys()), {});
-  assert.deepEqual(registry.viewCheckpoint(checkpoint, registry.summaryKeys()), { [key]: none });
+  const checkpoint = JSON.parse(JSON.stringify(session.readonlyView().getStates([key])));
+  const saved = projection.stateSchema.parse(checkpoint.states[key]);
+  assert.deepEqual(view(saved), none);
   const { seq: goal, time: goalAt } = session.append('goal/change', goalChange('complete', 'complete', 2));
   const { seq: reply, time: replyAt } = session.append('turn/end', { turn: 1, reason: completed });
   assert.deepEqual(changes, [
@@ -207,16 +204,17 @@ test('rc.5 registry registers lazily, restores checkpoints, and unloads with the
     { seq: reply, values: [{ key, val: { reply, replyAt, goal, goalAt } }] },
   ]);
   const events = session.snapshotEvents();
-  const base = registry.restoreFloor(checkpoint);
-  const restore = (rows, offset) => registry.restore(rows, events.slice(offset), offset, session.header, session.inheritedEventCount);
-  assert.deepEqual(restore(checkpoint, base), restore({}, SessionLogOffset(0)));
-  assert.deepEqual(restore(checkpoint, base).snapshot.values, { [key]: { reply, replyAt, goal, goalAt } });
-  assert.doesNotMatch(JSON.stringify(restore(checkpoint, base)), /Private reply|Private objective/);
+  const fold = (state, event) => projection.apply(state, event);
+  const restored = events.filter(event => event.seq > checkpoint.asOfSeq).reduce(fold, saved);
+  assert.deepEqual(restored, events.reduce(fold, projection.init()));
+  assert.deepEqual(view(restored), { reply, replyAt, goal, goalAt });
+  assert.deepEqual(registry.getProjections(session).values, { [key]: view(restored) });
+  assert.doesNotMatch(JSON.stringify([checkpoint, restored]), /Private reply|Private objective/);
 
   await plugin.dispose();
   assert.ok(!registry.summaryKeys().has(key));
-  assert.deepEqual(registry.snapshot(session).values, {});
-  assert.deepEqual(registry.viewCheckpoint(checkpoint), {});
+  assert.deepEqual(registry.getProjections(session).values, {});
+  assert.equal(session.readonlyView().getStates([key]).meta[key].registered, false);
   session.append('goal/change', goalChange('complete', 'complete', 3));
   assert.equal(changes.length, 2, 'disposed registration stopped observing events');
 });

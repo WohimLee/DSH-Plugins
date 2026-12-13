@@ -2,7 +2,7 @@
 
 ## 环境与安装
 
-使用 Node.js >=24.9.0、pnpm 11.7.0（packageManager 已固定）。
+使用 Node.js `^24.22.3 || >=26.13.1`、pnpm 11.7.0（packageManager 已固定）。
 
 ```sh
 pnpm install --frozen-lockfile

@@ -78,7 +78,7 @@ export function workspaceCommands(ctx: Context, signal: AbortSignal) {
     async createProject(path: string) { return value(await ctx.remote.workspace.create({ path })); },
     renameProject: (id: WorkspaceId, title: string) => ctx.workspaces.rename(id, title),
     removeProject: (id: WorkspaceId) => ctx.workspaces.delete(id),
-    async reveal(path: string) { value(await ctx.remote.session.openWorkspacePath({ path, action: 'reveal' }, signal)); },
+    async reveal(path: string) { value(await ctx.remote.desktopFiles.open({ path, action: 'reveal' }, signal)); },
     startSession: (project?: WorkspaceId) => ctx.uiWorkspace.startSession(project),
     async startUngroupedSession(backingWorkspace: WorkspaceId | undefined, remember: (id: WorkspaceId) => void) {
       // The ungrouped Workspace is internal; its folder-derived title would expose

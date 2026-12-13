@@ -50,13 +50,16 @@ export function registerRightPanels(ctx: Context, tree: TreeStore, commands: Wor
   const refresh: Refresh = id => ctx.sessions.refreshProjections(id);
   ctx.effect(() => registry.register({ id: agentsKind, kind: agentsKind, title: () => ctx.locale.bind('workbench')('agents') }));
   const retain: Parameters<typeof SubagentsTab>[0]['retain'] = (parentSessionId, childSessionId, mode) =>
-    ctx.sessions.retain({ parentSessionId, childSessionId, mode }, { source: 'workbenchRecord' });
+    ctx.sessions.retain({ parentSessionId, childSessionId, mode }, { source: 'workbenchRecord', facets: { conversation: true } });
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: agentsKind, locale: 'workbench',
     children: { 'workbench.agent.record': { kind: 'single', scope: 'session' } },
     inject: () => ({ refresh, retain }),
   }, props => <SubagentsTab key={props.sessionId} {...props} />));
-  ctx.slots.inject('workbench.agent.record', () => ctx.slots.register({ name: 'workbench.agent.record' }, AgentRecord));
+  ctx.slots.inject('workbench.agent.record', () => ctx.slots.register({
+    name: 'workbench.agent.record',
+    inject: () => ({ openWorkspace: ctx.uiWorkspace.openWorkspace.bind(ctx.uiWorkspace) }),
+  }, AgentRecord));
   const forgeConnection = forgeConnectionSource(ctx);
   const compactForge = compactForgeConnectionSource(ctx);
   ctx.effect(() => registry.register({ id: compactChangesKind, kind: compactChangesKind, keepMounted: true,

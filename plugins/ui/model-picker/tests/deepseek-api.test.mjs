@@ -199,7 +199,7 @@ test('named DeepSeek requests carry their bounded retry policy and safe terminal
     [() => sse([messageStart, block, errorEvent('overloaded_error')]), 'SERVER', true],
     [() => sse([messageStart, block]), 'STREAM_CLOSED', true],
     [() => { throw new TypeError(echo); }, 'TRANSPORT', true],
-    // rc.5 exposes the same terminal failure for these errors all the way through
+    // DSH exposes the same terminal failure for these errors all the way through
     // the official adapter. Without a pre-response seam none may enter network wait.
     [() => { throw connectionShape(); }, 'TRANSPORT', true],
     [() => unreadableResponse(503), 'TRANSPORT', true],
@@ -271,16 +271,16 @@ test('named DeepSeek requests carry their bounded retry policy and safe terminal
   assert.equal(chunks.at(-1).reason.kind, 'stop');
 });
 
-test('the rc.5 agent loop retries named DeepSeek 408 and premature EOF without running a completed tool again', { timeout: 5000 }, async t => {
+test('the DSH agent loop retries named DeepSeek 408 and premature EOF without running a completed tool again', { timeout: 5000 }, async t => {
   await isolateHome(t);
   // Resolve the pinned CLI's public runtime modules, not another plugin's fixtures or internals.
   const host = createRequire(import.meta.resolve('@deepseek-ai/dsh/package.json'));
-  const [Session, Projections, Prompt, Tools, Executor, Agents, Retry, Loop] = await Promise.all([
-    'session', 'session-projection', 'system-prompt', 'tools', 'tool-executor-native', 'agent', 'llm-retry', 'agent-loop',
+  const [Session, SessionData, Projections, Prompt, Tools, NativeRegistry, Agents, Retry, Loop] = await Promise.all([
+    'session-store', 'session-data-persisted', 'session-projection', 'system-prompt', 'tools', 'tool-registry-native', 'agent', 'llm-retry', 'agent-loop',
   ].map(name => import(pathToFileURL(host.resolve(`@deepseek-ai/dsh-${name}`)).href)));
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  for (const plugin of [LlmRuntime, Session.default, Projections.default, Prompt.default, Tools.default, Executor,
+  for (const plugin of [LlmRuntime, Session.default, SessionData.default, Projections.default, Prompt.default, Tools.default, NativeRegistry,
     Agents.default, Retry, Loop.default]) await ctx.plugin(plugin);
   ctx.provide('credentials', { async listRecords() { return []; }, async modifyRecord(_key, change) { await change(); } });
   const manager = createDeepSeekApi(ctx);

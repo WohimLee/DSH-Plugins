@@ -19,7 +19,7 @@ export function createReadUsage(ctx: Context): ReadUsage {
       const account = ctx.get('remote.account');
       if (!account) return { status: 'unsupported' };
       const result = await account.getBalance({
-        locale: ctx.locale.getSnapshot().active, version: '0.2.2-rc.5',
+        locale: ctx.locale.getSnapshot().active, version: process.env.DSH_CLIENT_VERSION!,
         timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
       });
       if (!result.ok || result.value?.status !== 'ready') return { status: 'error' };

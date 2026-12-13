@@ -28,8 +28,8 @@ export function Picker({ directory, ctx, locked, dismiss, reportFailure, back, t
   const results = useRef<HTMLDivElement>(null);
   const providers = useRef<HTMLDivElement>(null);
   const nameTooltip = useRef<HTMLDivElement>(null);
-  const nameAnchor = useRef<HTMLButtonElement>();
-  const closeTimer = useRef<ReturnType<typeof setTimeout>>();
+  const nameAnchor = useRef<HTMLButtonElement>(undefined);
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const id = useId();
   const group = groups.find(item => item.id === provider);
   const route = group && activeRoute(group, accounts[group.id] ?? state.current?.provider);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots';
+import { SlotCore } from './helpers/slot-core.mjs';
 import * as plugin from '../lib/index.js';
 
 test('Host service declares its required host dependencies', () => {

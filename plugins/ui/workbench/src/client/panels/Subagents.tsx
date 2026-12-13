@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SessionListState, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client';
-import type { ConversationViewsProps } from '@deepseek-ai/dsh-client-ui-conversation/client';
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client';
+import type { ConversationViewsProps, WorkspaceSelectedHandler } from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type { PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SessionId } from '../workspace/commands.js';
 
@@ -68,8 +68,8 @@ export function AgentIcon({ id }: { id: string }) {
 }
 
 function ChatView({ renderSlot }: ConversationViewsProps) { return <>{renderSlot('conversation.session', { view: 'chat' })}</>; }
-export function AgentRecord({ renderFactorySlot }: PropsRuntime<'workbench.agent.record'> & PropsRenderFactories) {
-  return renderFactorySlot('conversation.content', { variant: 'embedded', phase: 'active', hero: false }, { slots: { views: ChatView } });
+export function AgentRecord({ renderFactorySlot, openWorkspace }: PropsRuntime<'workbench.agent.record'> & PropsRenderFactories & { openWorkspace: WorkspaceSelectedHandler }) {
+  return renderFactorySlot('conversation.content', { variant: 'embedded', phase: 'active', hero: false, onWorkspaceSelected: openWorkspace }, { slots: { views: ChatView } });
 }
 
 type TabProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<'workbench'> & PropsRenderSlots<'workbench.agent.record'> & {

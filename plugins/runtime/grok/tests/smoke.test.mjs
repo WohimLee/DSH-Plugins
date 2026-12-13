@@ -57,7 +57,7 @@ test('refreshes route capabilities from the account and sends image bytes throug
     provider: 'grok', displayName: 'Grok', piProvider: grokProvider(catalog),
     modelErrors: new Map(), configuredMaxTokens: new Map(), retryPolicy: resolveRetryPolicy(undefined, 'grok'),
     streamIdleTimeoutMs: 3000, maxRequestImageBytes: 1_000_000, maxRequestImages: 10, imageOffloadCountQuantum: 1,
-    requestImageMaxBytes: 128_000, requestImagePixelBudget: 32_768,
+    requestImageBudgetCount: 20, maxImageBytes: 128_000, requestImagePixelBudget: 32_768,
   }]]);
   let profiles = buildProfiles();
   const ref = { attachmentId: 'fixture', width: 1, height: 1, bytes: 4, mediaType: 'image/png' };
@@ -150,7 +150,7 @@ test('keeps prepared calls and model catalogs scoped to the selected account', a
     provider, displayName: provider, piProvider: grokProvider(catalog, provider),
     modelErrors: new Map(), configuredMaxTokens: new Map(), retryPolicy: resolveRetryPolicy(undefined, 'grok'),
     streamIdleTimeoutMs: 3000, maxRequestImageBytes: 1_000_000, maxRequestImages: 10, imageOffloadCountQuantum: 1,
-    requestImageMaxBytes: 128_000, requestImagePixelBudget: 32_768,
+    requestImageBudgetCount: 20, maxImageBytes: 128_000, requestImagePixelBudget: 32_768,
   }]));
   const adapter = new GrokAdapter(provider => catalogs.get(provider) ?? [], provider => signals.get(provider).signal, {
     profiles: () => profiles,

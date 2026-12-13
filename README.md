@@ -8,7 +8,7 @@
 
 ## 开始开发
 
-需要 Node.js >=24.9.0 与 pnpm 11.7.0。
+需要 Node.js `^24.22.3 || >=26.13.1` 与 pnpm 11.7.0。
 
 ```sh
 pnpm install --frozen-lockfile

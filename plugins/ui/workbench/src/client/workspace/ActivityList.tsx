@@ -1,7 +1,7 @@
 import { goalMark, taskGoal, type GoalMark } from './task-status.js';
 import { useEffect, useRef, useState } from 'react';
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client';
+import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SessionId, WorkspaceCommands } from './commands.js';
 import { tailDescription, SessionTail, visiblePendingKind } from './SessionTail.js';

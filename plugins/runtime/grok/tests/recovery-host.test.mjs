@@ -14,8 +14,8 @@ import { installNetworkRecovery } from '../lib/model-network-recovery.js';
 const { GrokAdapter } = GrokPlugin;
 
 const host = createRequire(import.meta.resolve('@deepseek-ai/dsh/package.json'));
-const [AgentLoop, AgentRegistry, SessionStore, SessionProjectionRegistry, SystemPrompt, Tools, NativeToolExecutor, LlmRetry] =
-  await Promise.all(['agent-loop', 'agent', 'session', 'session-projection', 'system-prompt', 'tools', 'tool-executor-native', 'llm-retry']
+const [AgentLoop, AgentRegistry, SessionStore, SessionData, SessionProjectionRegistry, SystemPrompt, Tools, NativeRegistry, LlmRetry] =
+  await Promise.all(['agent-loop', 'agent', 'session-store', 'session-data-persisted', 'session-projection', 'system-prompt', 'tools', 'tool-registry-native', 'llm-retry']
     .map(name => import(pathToFileURL(host.resolve(`@deepseek-ai/dsh-${name}`)).href)));
 
 const frame = (type, fields) => ({ type, ...fields });
@@ -31,8 +31,8 @@ const outputItem = (type, item) => frame(`response.output_item.${type}`, { item 
 async function run(t, errorCode, { network = false, stop = false, unload = false, replaceAt } = {}) {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  for (const plugin of [LlmRuntime, SessionStore.default, SessionProjectionRegistry.default,
-    SystemPrompt.default, Tools.default, NativeToolExecutor, AgentRegistry.default, LlmRetry, AgentLoop.default]) await ctx.plugin(plugin);
+  for (const plugin of [LlmRuntime, SessionStore.default, SessionData.default, SessionProjectionRegistry.default,
+    SystemPrompt.default, Tools.default, NativeRegistry, AgentRegistry.default, LlmRetry, AgentLoop.default]) await ctx.plugin(plugin);
   const lifetime = new AbortController();
   let connection = lifetime;
   t.after(() => { lifetime.abort(); connection.abort(); });
@@ -41,7 +41,7 @@ async function run(t, errorCode, { network = false, stop = false, unload = false
   const profile = { provider: 'grok', displayName: 'Grok', piProvider: grokProvider(catalog),
     modelErrors: new Map(), configuredMaxTokens: new Map(), retryPolicy: grokRetryPolicy,
     streamIdleTimeoutMs: 3000, maxRequestImageBytes: 1_000_000, maxRequestImages: 10, imageOffloadCountQuantum: 1,
-    requestImageMaxBytes: 128_000, requestImagePixelBudget: 32_768 };
+    requestImageBudgetCount: 20, maxImageBytes: 128_000, requestImagePixelBudget: 32_768 };
   const adapter = new GrokAdapter(() => catalog, () => connection.signal, {
     profiles: () => new Map([['grok', profile]]), resolveApiKey: async () => 'synthetic-key',
     auth: { credentials: new InMemoryCredentialStore(), authContext: defaultProviderAuthContext() },

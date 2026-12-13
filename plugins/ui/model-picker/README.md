@@ -33,7 +33,7 @@ Overview 和厂商详情直接显示当前账号的 Usage。连接多个路由�
 
 ### DeepSeek API 请求恢复
 
-通过模型管理添加的命名 API 账号复用 DSH `0.2.2-rc.5` 的官方 DeepSeek Messages 适配器。该适配器负责 HTTP、SSE、空闲超时与取消；命名路由保留官方有界重试策略，在默认的 `EMPTY_RESPONSE`、`RATE_LIMIT`、`SERVER`、`TIMEOUT` 和 `TRANSPORT` 之外加入 HTTP 408 和未收到 `message_stop` 的干净 EOF（`STREAM_CLOSED`）。标准 Desktop/Web 组合中的 `dsh-llm-retry` 在同一轮次内对失败的模型步骤最多重试五次，接受策略上限内的有效 `Retry-After`，不重跑先前已完成的工具步骤。直接调用 `ctx.llm.stream()` 和未挂载重试执行器的自定义组合不会自动重试。
+通过模型管理添加的命名 API 账号复用 DSH `0.3.0-rc.1` 的官方 DeepSeek Messages 适配器。该适配器负责 HTTP、SSE、空闲超时与取消；命名路由保留官方有界重试策略，在默认的 `EMPTY_RESPONSE`、`RATE_LIMIT`、`SERVER`、`TIMEOUT` 和 `TRANSPORT` 之外加入 HTTP 408 和未收到 `message_stop` 的干净 EOF（`STREAM_CLOSED`）。标准 Desktop/Web 组合中的 `dsh-llm-retry` 在同一轮次内对失败的模型步骤最多重试五次，接受策略上限内的有效 `Retry-After`，不重跑先前已完成的工具步骤。直接调用 `ctx.llm.stream()` 和未挂载重试执行器的自定义组合不会自动重试。
 
 命名路由目前不使用独立「等待网络」。rc.5 的官方 Messages 适配器未提供推理 `fetch` 注入或标注 HTTP 建连阶段的错误回调；现有错误回调覆盖发请求以及读取 HTTP 响应和 SSE，不能凭底层错误码安全区分二者。待宿主提供传输扩展点或结构化的建连阶段错误后再接入共享等网策略；在此之前保留普通有限重试，不改写全局 `fetch`。
 
@@ -41,12 +41,12 @@ Overview 和厂商详情直接显示当前账号的 Usage。连接多个路由�
 
 ## 安装与验证
 
-需要 DSH `0.2.2-rc.5`、Node.js >=24.9.0。该插件可以与 Workbench 独立安装。
+需要 DSH `0.3.0-rc.1`、Node.js `^24.22.3 || >=26.13.1`。该插件可以与 Workbench 独立安装。
 
 ```sh
 pnpm --filter dsh-model-picker check
 pnpm --filter dsh-model-picker pack --pack-destination /tmp
-dsh plugin --profile web add /tmp/dsh-model-picker-0.2.8.tgz
+dsh plugin --profile web add /tmp/dsh-model-picker-0.2.10.tgz
 ```
 
 Desktop 可以在插件页安装 tarball。隔离 Web 验证使用 `pnpm --filter dsh-model-picker test:host`，需要本机 Chrome 或 `DSH_TEST_BROWSER_EXECUTABLE`。测试使用合成输入和临时 profile。

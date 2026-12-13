@@ -2,7 +2,7 @@
 
 ## 开发基线
 
-根依赖和四类脚手架固定到选定的 DSH 版本，当前为 `0.2.2-rc.5`。此版本来自本机 macOS Desktop 元数据，内置 Node 为 `24.21.0`。项目要求 Node >=24.9.0，Cordis 固定为 4.1.0。
+根依赖和四类脚手架固定到选定的 DSH 版本，当前为 `0.3.0-rc.1`。此版本来自本机 macOS Desktop 元数据，内置 Node 为 `24.22.3`。项目要求 Node `^24.22.3 || >=26.13.1`，Cordis 固定为 4.2.0。
 
 `pnpm check:dsh-version` 校验根声明、已安装直接 DSH 依赖和四类模板的一致性。选择新 Desktop 作为开发基线时，再用 `--require-desktop` 对比实际版本。非默认 macOS 安装路径通过 `DSH_DESKTOP_APP` 指定，其他平台读取实际版本后传 `--desktop-version <实际版本>`。编译和验证以选定版本的已安装包为准。
 
@@ -21,6 +21,8 @@ plugin.meta.json 的 surfaces 包含 web、desktop、headless。状态只能为 
 共享界面意味着具备复用路径，不等于桌面已实测。Electron Node、原生模块、外部程序、平台权限和 Client 模块协议都可能限制兼容性。
 
 ## 升级
+
+运行 `pnpm check:compatibility --target 0.3.0-rc.1`，将参数替换为目标版本。脚本使用仓库锁定的官方 CLI 版本判定逻辑，逐包检查仓库 manifest，遇到不匹配时列出全部结果并返回非零。日用安装的版本可能不同，需另核对实际来源和原包。声明匹配后仍需验证宿主加载与交互。
 
 1. 读取实际 Desktop 版本，检查每个已装插件的发布范围。范围内用原 tarball 复验关键功能并记录结果，验证通过后继续使用原包。
 2. 需要支持范围外版本或适配不兼容变化时，核对目标版本包和实际宿主契约，更新受影响的插件并验证候选 tarball。

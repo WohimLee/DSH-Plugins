@@ -13,7 +13,7 @@ export function DirectoryDialog({ initial, list, pick, cancel, confirm, requireE
   confirm: (path: string) => Promise<void>;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
-  const validation = useRef<AbortController>();
+  const validation = useRef<AbortController>(undefined);
   const [location, setLocation] = useState(initial);
   const [result, setResult] = useState<Awaited<ReturnType<ListDirectory>>>();
   const browse = (next: string) => { setPath(next); setLocation(next); };

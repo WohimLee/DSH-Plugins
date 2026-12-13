@@ -28,7 +28,7 @@ async function fixture(t, fetchImpl, tune = value => value) {
     provider, displayName: 'Grok', piProvider: grokProvider(tune(catalog), provider),
     modelErrors: new Map(), configuredMaxTokens: new Map(), retryPolicy: grokRetryPolicy,
     streamIdleTimeoutMs: 3000, maxRequestImageBytes: 1_000_000, maxRequestImages: 10, imageOffloadCountQuantum: 1,
-    requestImageMaxBytes: 128_000, requestImagePixelBudget: 32_768,
+    requestImageBudgetCount: 20, maxImageBytes: 128_000, requestImagePixelBudget: 32_768,
   }]));
   const adapter = new GrokAdapter(() => catalog, () => controller.signal, {
     profiles: () => profiles, resolveApiKey: async provider => `fixture-${provider}`,

@@ -698,7 +698,7 @@ globalThis.fetch = async (input, options = {}) => {
   assert.equal(await picker.getByText(/Usage unavailable|Bonus balance|Credits left|% left/).count(), 0);
   assert.equal(await picker.locator('.picker-ring, .picker-usage').count(), 0);
   await effort.waitFor();
-  await page.getByText('Enable agent teamwork', { exact: true }).waitFor();
+  await menu.getByText('Agent teamwork', { exact: true }).waitFor();
   const hoverTargets = ['DeepSeek', 'Codex', 'Qoder'];
   const originalRows = await Promise.all(hoverTargets.map(name => provider(name).boundingBox()));
   const providers = picker.getByRole('group', { name: 'Providers', exact: true });

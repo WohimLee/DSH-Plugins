@@ -1,12 +1,12 @@
 {
   "name": "dsh-codex",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "将 Codex 桌面登录与 OpenAI API 账号可用的模型接入 DSH 原生模型循环。",
   "type": "module",
   "engines": {
-    "node": ">=24.9.0",
-    "dsh": ">=0.2.2-rc.4 <0.2.3-0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.3.0-rc.1"
   },
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -38,18 +38,18 @@
     "test:host": "pnpm build && node tests/host.mjs"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-credentials": ">=0.2.2-rc.4 <0.2.3-0",
-    "@deepseek-ai/dsh-llm": ">=0.2.2-rc.4 <0.2.3-0",
-    "@deepseek-ai/schemastery": "3.19.0"
+    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/dsh-credentials": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
+    "@deepseek-ai/schemastery": "3.20.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-agent": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-credentials": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
-    "@deepseek-ai/schemastery": "3.19.0",
+    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/dsh": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-credentials": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
+    "@deepseek-ai/schemastery": "3.20.0",
     "@dsh-plugins/macos-proxy": "workspace:*",
     "@dsh-plugins/model-network-recovery": "workspace:*",
     "@types/node": "26.6.6",

@@ -46,7 +46,7 @@ export function createSidebarNotice(ctx: Context) {
 
 export function SidebarNotice({ notice, close, t, scheduled }: PropsLocale<'workbench'> & { notice: Notice; close: () => void; scheduled?: boolean }) {
   const button = useRef<HTMLButtonElement>(null);
-  const restore = useRef<HTMLElement>();
+  const restore = useRef<HTMLElement>(undefined);
   useLayoutEffect(() => {
     const control = button.current;
     return () => {

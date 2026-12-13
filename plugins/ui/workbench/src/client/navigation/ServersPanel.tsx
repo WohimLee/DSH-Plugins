@@ -46,7 +46,7 @@ function ServersPanel({ t, remote, useRemoteAccess }: Props) {
   const [state, setState] = useState<SshState>();
   const [failure, setFailure] = useState<'sshUnavailable' | `ssh_${Extract<SshState, { phase: 'error' }>['reason']}`>();
   const [pending, setPending] = useState(false);
-  const lifetime = useRef<AbortController>();
+  const lifetime = useRef<AbortController>(undefined);
   const operation = useRef(false);
   const revision = useRef(0);
   useEffect(() => {

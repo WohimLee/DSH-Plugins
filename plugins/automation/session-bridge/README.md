@@ -72,7 +72,7 @@ Host 方法是受信任的宿主服务，不代表远程 peer 的 ACL 校验。�
 
 ## 开发与验证
 
-DSH 精确基线 `0.2.2-rc.5`，Node >=24.9.0。包默认 private，不公开发布。
+DSH 精确基线 `0.3.0-rc.1`，Node `^24.22.3 || >=26.13.1`。包默认 private，不公开发布。
 
 ```sh
 pnpm --filter dsh-session-bridge check

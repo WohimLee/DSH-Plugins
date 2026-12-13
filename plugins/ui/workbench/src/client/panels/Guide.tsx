@@ -1,3 +1,4 @@
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client';
 import { useEffect, useRef, useState } from 'react';
 import { changesKind, localChangesAddress } from './changes.js';
 import type { ClientRemote } from '@deepseek-ai/dsh-api-remotes/client';
@@ -29,7 +30,7 @@ export function Guide({ useTabInfo, useGuideEntries, useTabKinds, useSessionAcce
   const [result, setResult] = useState<Result>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<'openFailed' | 'searchFailed'>();
-  const request = useRef<AbortController>();
+  const request = useRef<AbortController>(undefined);
   useEffect(() => () => request.current?.abort(), []);
 
   const launch = (kind: string, url?: string) => {

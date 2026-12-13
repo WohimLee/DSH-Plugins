@@ -551,7 +551,7 @@ test('publishes account-specific vision and capacity and sends native images in 
     assert.equal(text.text, 'read the next image');
     assert.equal(indexed.index, 1);
     assert.deepEqual(image, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AQID' } });
-    assert.deepEqual(reads, [{ ref, target: { width: 32, height: 16, maxBytes: 3 } }]);
+    assert.deepEqual(reads, [{ ref, target: { width: 32, height: 16, maxImageBytes: 3, imageTargetBytes: 3 } }]);
     assert.equal((await generate('legacy')).at(-1).reason.failure.code, 'UNSUPPORTED_CONTENT');
     assert.equal((await collect(adapter.stream({ ...request, model: 'auto', maxTokens: 241 }))).at(-1).reason.failure.code, 'INVALID_REQUEST');
     vision = false;

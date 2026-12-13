@@ -322,7 +322,7 @@ export const workspaceStyles = `
 /* The frame slot is shared with embedded records. Only the main conversation
    shows a notice, as its own row below the complete native composer seat. */
 .wb-sidebar-notice { display: none; }
-[data-slot="main.conversation"] > [data-phase] > [data-conversation-content] > [data-slot="conversation.hero.frame"] .wb-sidebar-notice,
+[data-slot="main.conversation"] > [data-phase] [data-conversation-content]:not([data-conversation-variant="embedded"]) > [data-slot="conversation.hero.frame"] .wb-sidebar-notice,
 .wb-sidebar-notice[data-scheduled-notice] {
   position: relative;
   z-index: 1;

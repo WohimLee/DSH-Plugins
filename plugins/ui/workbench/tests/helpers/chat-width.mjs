@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 
 const preferenceKey = 'dsh.conversation.contentWidth';
-const bodySelector = '[data-slot="main.conversation"] > [data-phase="active"] > [data-conversation-content]';
+const bodySelector = '[data-slot="main.conversation"] > [data-phase="active"] [data-conversation-content]:not([data-conversation-variant="embedded"])';
 
 /** Run in the isolated host on an active Chat session without a composer takeover. */
 export async function verifyChatWidthControls(page) {
   const body = page.locator(bodySelector);
-  const handles = body.locator(':scope > [data-width-handle]');
+  const handles = body.locator(':scope [data-width-handle]');
   const viewport = page.viewportSize();
   assert.ok(viewport, 'isolated browser must have an explicit viewport');
   await body.waitFor();

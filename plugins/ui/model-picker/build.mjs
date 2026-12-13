@@ -10,6 +10,7 @@ execFileSync(process.execPath, [resolve(dirname(require.resolve('typescript/pack
 if (pkg.dsh.client) {
   await build({ entryPoints: ['src/client/index.tsx'], outfile: 'lib/client.js', bundle: true,
     format: 'cjs', platform: 'browser', target: 'es2022', loader: { '.png': 'dataurl', '.svg': 'dataurl' }, external: ['react', 'react-dom', 'react/jsx-runtime'],
+    define: { 'process.env.DSH_CLIENT_VERSION': JSON.stringify(pkg.devDependencies['@deepseek-ai/dsh-client-ui-slots']) },
     banner: { js: `window.__ModuleLoader__.load({id:${JSON.stringify(pkg.name)},factory:(require)=>{var module={exports:{}};var exports=module.exports;` },
     footer: { js: 'return module.exports;}});' } });
 }

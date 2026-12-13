@@ -31,8 +31,8 @@ const [CodexPlugin, { installNetworkRecovery }, { MODEL_CONNECTION_FAILED }, { a
 const { CodexAdapter, RESPONSES_URL, installDesktopCooldownGuard } = CodexPlugin;
 const { Context } = await import(pathToFileURL(host.resolve('@deepseek-ai/cordis')).href);
 const { createUserMessage, LlmRuntime, resolveRetryPolicy } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-llm')).href);
-const [AgentLoop, AgentRegistry, SessionStore, SessionProjectionRegistry, SystemPrompt, Tools, NativeToolExecutor, LlmRetry] =
-  await Promise.all(['agent-loop', 'agent', 'session', 'session-projection', 'system-prompt', 'tools', 'tool-executor-native', 'llm-retry']
+const [AgentLoop, AgentRegistry, SessionStore, SessionData, SessionProjectionRegistry, SystemPrompt, Tools, NativeRegistry, LlmRetry] =
+  await Promise.all(['agent-loop', 'agent', 'session-store', 'session-data-persisted', 'session-projection', 'system-prompt', 'tools', 'tool-registry-native', 'llm-retry']
     .map(name => import(pathToFileURL(host.resolve(`@deepseek-ai/dsh-${name}`)).href)));
 
 const toolName = 'record_once';
@@ -59,8 +59,8 @@ async function fixture(t, responses, { exhaust = false, cancel = false, networkC
     tokens: { access_token: 'synthetic-key', account_id: account },
   }));
   await writeAccount('synthetic-account');
-  for (const plugin of [LlmRuntime, SessionStore.default, SessionProjectionRegistry.default,
-    SystemPrompt.default, Tools.default, NativeToolExecutor, AgentRegistry.default, LlmRetry, AgentLoop.default]) {
+  for (const plugin of [LlmRuntime, SessionStore.default, SessionData.default, SessionProjectionRegistry.default,
+    SystemPrompt.default, Tools.default, NativeRegistry, AgentRegistry.default, LlmRetry, AgentLoop.default]) {
     await ctx.plugin(plugin);
   }
 

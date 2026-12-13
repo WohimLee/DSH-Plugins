@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Context } from '@deepseek-ai/cordis';
 import { getOrCreateAnonymousUserId } from '@deepseek-ai/dsh-anonymous-user-id';
-import { credentialKey, credentialKeyId, credentialKeyScope } from '@deepseek-ai/dsh-credentials';
+import { credentialKey, credentialKeyId, credentialKeyScope, normalizeApiKey } from '@deepseek-ai/dsh-credentials';
 import type { CredentialKey, CredentialRecord } from '@deepseek-ai/dsh-credentials';
-import { APP_IDENTITY, LlmError, normalizeApiKey, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm';
+import { APP_IDENTITY, LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm';
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm';
 import {
   DeepSeekAdapter, PUBLIC_BASE_URL, catalogModelInfo, modelListingURL, requestModelListing,
@@ -19,7 +19,7 @@ const official = resolveAdapterOptions({ baseURL: PUBLIC_BASE_URL });
 const standardRetry = official.retryPolicy;
 const defaults = {
   ...official,
-  // rc.5 emits these for a request timeout and EOF before message_stop; neither is in its default retry set.
+  // DSH emits these for a request timeout and EOF before message_stop; neither is in its default retry set.
   retryPolicy: standardRetry.mode === 'normal' ? Object.freeze({
     ...standardRetry,
     retryableCodes: Object.freeze([...new Set([...standardRetry.retryableCodes, 'HTTP_408', 'STREAM_CLOSED'])]),

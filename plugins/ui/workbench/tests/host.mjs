@@ -695,7 +695,7 @@ try {
     path, display: path, added: index === 0 ? 18 : 1, deleted: index === 0 ? 2 : 0,
   }));
   await page.route('**/api/changes.summary?sessionId=workbench-test-alpha&*', route => route.fulfill({
-    json: { turn: 1, files: changedFilesFixture, total: 5, added: 22, deleted: 2 },
+    json: { turn: 1, cwd: join(temp, 'workspace'), files: changedFilesFixture, total: 5, added: 22, deleted: 2 },
   }));
   await page.route('**/api/changes.diff?sessionId=workbench-test-alpha&*', route => route.fulfill({
     json: { ...changedFilesFixture[0], kind: 'text', before: true, after: true, coarse: false, hunks: [
@@ -1899,7 +1899,7 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   }
   await saveQuestionScreenshot('question-card-matched-text');
   await recommended.click();
-  await assertQuestionAnswer([{ id: 'comparison', selected: ['按你截图里的宽度（推荐）'] }]);
+  await assertQuestionAnswer([{ id: 'comparison', selected: ['按你截图里的宽度'] }]);
   if (process.env.DSH_TEST_ARTIFACTS) console.log('Question card palette:', JSON.stringify(visuals));
 
   // Compare rendered relationships, not host palette constants. The light theme's
@@ -2486,6 +2486,14 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   await resizeSummaryWindow(wideWidth);
   await summaryButton.click();
   await assertSummaryClosed('the wide button closes the dock');
+  // The native session panel can now reserve its own gutter when Summary closes.
+  // Measure the baseline after dismissing it through its own toggle in this profile.
+  const nativePanel = page.locator('[data-session-panel-toggle]');
+  if (await nativePanel.getAttribute('aria-expanded') === 'true') {
+    await nativePanel.click();
+    await page.locator('[data-session-panel]').waitFor({ state: 'detached' });
+    await waitForSummaryLayout();
+  }
   const closedComposer = await summaryComposer.boundingBox();
   const closedScroll = await summaryScroll.boundingBox();
   if (process.env.DSH_TEST_ARTIFACTS) await page.screenshot({ path: join(process.env.DSH_TEST_ARTIFACTS, 'summary-closed.png') });
@@ -3837,8 +3845,8 @@ async function checkWorkbenchHost({ artifact, runtimeVersion, errors, changedPat
   const nativeWorkspaceList = page.locator('[data-slot="sidebar.workspaces"]');
   await nativeWorkspaceList.locator('[data-row-key="session:workbench-test-alpha"]').click();
   await assertNativeQuestionReply(page);
-  await page.locator('[data-conversation-content] > [data-width-handle]').first().waitFor({ state: 'attached' });
-  assert.ok(await page.locator('[data-conversation-content] > [data-width-handle]').first().evaluate(node => getComputedStyle(node).display !== 'none'), 'unloading restores native chat resize');
+  await page.locator('[data-conversation-content] [data-width-handle]').first().waitFor({ state: 'attached' });
+  assert.ok(await page.locator('[data-conversation-content] [data-width-handle]').first().evaluate(node => getComputedStyle(node).display !== 'none'), 'unloading restores native chat resize');
   await page.locator('[data-sidebar-scrollport] > nav').getByRole('button', { name: 'Plugins', exact: true }).click();
   await enabled.click();
   await page.waitForFunction(() => [...document.querySelectorAll('[role="switch"]')].some(button => /^Enable (DSH Workbench|dsh-workbench)$/.test(button.getAttribute('aria-label') ?? '') && button.getAttribute('aria-checked') === 'true' && !button.disabled));

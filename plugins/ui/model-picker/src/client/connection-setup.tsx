@@ -41,7 +41,7 @@ export function CodexDesktopAccounts({ ctx, t, state, legacy, checking, refresh,
   const [adding, setAdding] = useState(configure);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<'invalidHome' | 'unsignedProfile' | 'duplicateAccount' | 'connectionChangeFailed'>();
-  const operation = useRef<AbortController>();
+  const operation = useRef<AbortController>(undefined);
   useEffect(() => () => operation.current?.abort(), []);
   const signedIn = state ? state.accounts.some(account => account.signedIn) : legacy;
 
@@ -128,7 +128,7 @@ export function ApiAccounts({ t, state, change, refresh, configure = false, keyL
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'invalidApiKey' | 'duplicateApiAccount' | 'noApiModels' | 'connectionChangeFailed'>();
-  const operation = useRef<AbortController>();
+  const operation = useRef<AbortController>(undefined);
   useEffect(() => () => operation.current?.abort(), []);
   async function update(input: CodexApiChange) {
     if (operation.current) return;

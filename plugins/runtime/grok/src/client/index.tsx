@@ -203,7 +203,7 @@ function GrokConnection({ ctx, t, renderCard, refresh = 0 }:
   const [failure, setFailure] = useState(false);
 
   const revision = useRef(0);
-  const readController = useRef<AbortController>();
+  const readController = useRef<AbortController>(undefined);
   const changing = useRef(false);
   const reading = useRef(false);
   const readExpired = useRef(false);

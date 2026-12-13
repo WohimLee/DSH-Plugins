@@ -106,8 +106,8 @@ test('explicit waits and other routes pass through, and a user steer releases a 
 
 test('the real DSH job tool collects a live job once after its completion event without consuming the cursor early', async t => {
   const { ctx } = fixture(t);
-  const modules = ['llm', 'session', 'session-projection', 'system-prompt', 'tools',
-    'tool-executor-native', 'agent', 'agent-loop', 'jobs-local', 'tool-jobs'];
+  const modules = ['llm', 'session-store', 'session-data-persisted', 'session-projection', 'system-prompt', 'tools',
+    'tool-registry-native', 'agent', 'agent-loop', 'jobs-local', 'tool-jobs'];
   const [llm, ...services] = await Promise.all(modules.map(name => import(host.resolve(`@deepseek-ai/dsh-${name}`))));
   await ctx.plugin(llm.LlmRuntime);
   for (const service of services.slice(0, -1)) await ctx.plugin(service.default ?? service);
@@ -143,11 +143,12 @@ test('large text preserves Unicode and native status with a spill locator readab
   jobs.patch({ status: 'completed' });
   const temp = await mkdtemp(join(tmpdir(), 'dsh-codex-spill-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
-  const [storage, fs, prompt, tools, toolFs] = await Promise.all(['spill-local', 'fs-local', 'system-prompt', 'tools', 'tool-fs']
+  const [storage, fs, store, data, projections, prompt, tools, toolFs] = await Promise.all(['spill-local', 'fs-local', 'session-store', 'session-data-persisted', 'session-projection', 'system-prompt', 'tools', 'tool-fs']
     .map(name => import(host.resolve(`@deepseek-ai/dsh-${name}`))));
   await ctx.plugin(storage.default, { root: temp, cleanupPeriodDays: 0 });
-  await ctx.plugin(prompt.default);
+  for (const service of [store, data, projections, prompt]) await ctx.plugin(service.default);
   await ctx.plugin(tools.default);
+  await ctx.plugin(await import(host.resolve('@deepseek-ai/dsh-tool-registry-native')));
   await ctx.plugin(fs.default);
   ctx.provide('workingDirectory', { ensure: async () => temp });
   await ctx.plugin(toolFs);

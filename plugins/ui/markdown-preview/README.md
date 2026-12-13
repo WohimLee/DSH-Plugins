@@ -8,7 +8,7 @@
 
 - 原生通过 `@deepseek-ai/dsh-client-ui-sidebar-documentpreview` 查看文件，标题栏的查看器菜单可以在不同实现间切换。
 - 插件通过文档查看器 registry 及 `sidebar.right.tab.document` 和 `sidebar.right.tab.document.action` 注册自有实现，复用原生文件标签、文件读入、分页、刷新、打开及文件树，不访问宿主私有状态。视图选择只在当前标签的生命周期内保存。不会重排原生路径栏。
-- 基线 DSH `0.2.2-rc.5`。运行 `pnpm --filter dsh-markdown-preview check` 和 `pnpm --filter dsh-markdown-preview test:host` 核对构建及真实隔离宿主；运行环境验证状态见插件目录元数据。
+- 基线 DSH `0.3.0-rc.1`。运行 `pnpm --filter dsh-markdown-preview check` 和 `pnpm --filter dsh-markdown-preview test:host` 核对构建及真实隔离宿主；运行环境验证状态见插件目录元数据。
 
 ## 源码组织评估
 

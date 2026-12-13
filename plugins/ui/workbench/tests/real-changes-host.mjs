@@ -146,9 +146,9 @@ export async function apply(ctx) {
     assert.ok(mixed('staged').includes('+mixed.txt: index version'));
     assert.ok(mixed('unstaged').includes('-mixed.txt: index version'));
     assert.ok(mixed('unstaged').includes('+mixed.txt: working tree version'));
-    const bases = await ctx.forgePanel.diffBases(session, '', signal);
+    const bases = await ctx.forgePanel.diffBases(session, null, '', signal);
     assert.ok(bases.local.some(branch => branch.ref === 'refs/heads/main'));
-    const commits = await ctx.forgePanel.localCommits(session, 'refs/heads/main', signal);
+    const commits = await ctx.forgePanel.localCommits(session, null, 'refs/heads/main', signal);
     assert.equal(commits.commits.length, 1);
     assert.equal(commits.commits[0].sha, ${JSON.stringify(headSha)});
     await writeFile(${JSON.stringify(output)}, JSON.stringify({ ok: true, sessionId, workspaceId: workspace.workspaceId,
@@ -369,7 +369,7 @@ export async function apply(ctx) {
   }
   console.log(`PASS official Forge ${runtimeVersion}: real tracked Git changes, named/automatic base, selected commit, staged/unstaged, and 26-file comparison`);
 } catch (error) {
-  console.error(hostLog);
+  console.error(hostLog.replace(/([?&]token=)[^&\s]+/g, '$1[redacted]'));
   throw error;
 } finally {
   await browser?.close();

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
-import type { SessionStatus } from '@deepseek-ai/dsh-client-ui-session/client';
+import type { SessionStatus } from '@deepseek-ai/dsh-client-ui-session-status/client';
 import type { GoalMark } from './task-status.js';
 
 type Translator = PropsLocale<'workbench'>['t'];

@@ -28,7 +28,7 @@ export async function buildPrompt(options: GenerateOptions, imageStore?: Pick<Co
           if (!imageStore) throw new LlmError('当前 Qoder 账号模型接入仅提供文本输入。', 'UNSUPPORTED_CONTENT');
           const ref = block.attachment;
           const version = await imageStore.readImageRequest(ref, {
-            width: ref.width, height: ref.height, maxBytes: ref.bytes,
+            width: ref.width, height: ref.height, maxImageBytes: ref.bytes, imageTargetBytes: ref.bytes,
           }, options.signal);
           images.push({ type: 'image', source: {
             type: 'base64', media_type: version.mediaType, data: Buffer.from(version.data).toString('base64'),
